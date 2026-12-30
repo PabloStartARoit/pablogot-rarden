@@ -525,7 +525,7 @@ export class ArcadeGame {
       });
     });
 
-    drawType5(ctx, w / 2, h - 28, `CREDIT ${String(this.credits).padStart(2, '0')}  //  5:COIN  H:SKILLS`, PAL.ochre[5], {
+    drawType5(ctx, w / 2, h - 28, `CREDIT ${String(this.credits).padStart(2, '0')}  //  5:COIN  V1.4`, PAL.ochre[5], {
       anchor: 'c',
     });
     drawType5(ctx, w / 2, h - 15, 'WASD/DRAG  J:FIRE  K:LASER  L:BOMB', PAL.gray, {
@@ -1201,10 +1201,11 @@ export class ArcadeGame {
     const stage = this.currentStage;
     const mapImg = this.assets.stageMaps[stage.mapIndex];
 
-    // Background map slice (clamped safely for all aspect modes)
+    // Background map slice (centered cleanly for both 320w and 240w vertical)
     const maxSrcX = Math.max(0, mapImg.width - w);
     const maxSrcY = Math.max(0, mapImg.height - h);
-    const srcX = Math.max(0, Math.min(maxSrcX, Math.round(40 + 14 * Math.sin(this.stageTick * 0.013))));
+    const baseCenterX = Math.round((mapImg.width - w) / 2);
+    const srcX = Math.max(0, Math.min(maxSrcX, Math.round(baseCenterX + 14 * Math.sin(this.stageTick * 0.013))));
     const srcY = Math.max(0, Math.min(maxSrcY, Math.round(this.mapScrollY)));
     ctx.drawImage(mapImg, srcX, srcY, w, h, 0, 0, w, h);
 

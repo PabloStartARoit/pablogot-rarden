@@ -196,6 +196,52 @@ def render_trefoil_rgba(
     return Image.fromarray(arr, mode="RGBA")
 
 
+def load_clean_pill_logo(fname: str) -> Image.Image:
+    """Load PMI.png / SU.png, remove any opaque black exterior around the white stadium pill, keep interior ink solid."""
+    src_p = REF_ROOT / "05_edit/v07/media" / fname
+    im = Image.open(src_p).convert("RGBA")
+    arr = np.array(im)
+    h, w = arr.shape[:2]
+    if arr[0, 0, 3] > 20 and arr[0, 0, 0] < 40:
+        dark = (arr[:, :, 0] < 55) & (arr[:, :, 1] < 55) & (arr[:, :, 2] < 55)
+        visited = np.zeros((h, w), dtype=bool)
+        stack = [(0, 0), (0, w - 1), (h - 1, 0), (h - 1, w - 1)]
+        while stack:
+            cy, cx = stack.pop()
+            if cy < 0 or cy >= h or cx < 0 or cx >= w or visited[cy, cx] or not dark[cy, cx]:
+                continue
+            visited[cy, cx] = True
+            stack.extend([(cy - 1, cx), (cy + 1, cx), (cy, cx - 1), (cy, cx + 1)])
+        arr[visited, 3] = 0
+    return Image.fromarray(arr, mode="RGBA")
+
+
+def stamp_brand_logo(map_im: Image.Image, logo_rgba: Image.Image, cx: int, cy: int, target_w: int, draw_pad: bool = True):
+    """Stamp weathered tactical PMI / S/U stadium-pill emblem onto ground/deck/runway maps."""
+    target_h = max(10, round(target_w * logo_rgba.height / logo_rgba.width))
+    if draw_pad:
+        bind(map_im)
+        pw = target_w + 10
+        ph = target_h + 10
+        x0 = cx - pw // 2
+        y0 = cy - ph // 2
+        face(x0, y0, pw, ph, slate, 2)
+        face(x0 + 2, y0 + 2, pw - 4, ph - 4, slate, 3)
+        for dx in (2, pw - 4):
+            for dy in (2, ph - 4):
+                rect(x0 + dx, y0 + dy, 2, 2, ochre[5])
+    scaled = logo_rgba.resize((target_w, target_h), Image.Resampling.LANCZOS)
+    arr = np.array(scaled)
+    alpha = arr[:, :, 3] > 100
+    bright = (arr[:, :, 0].astype("i4") + arr[:, :, 1] + arr[:, :, 2]) > 360
+    out = np.zeros_like(arr)
+    out[alpha & bright] = (230, 234, 214, 255)
+    out[alpha & (~bright)] = (*ink, 255)
+    st = Image.fromarray(out, mode="RGBA")
+    map_im.paste(st, (cx - target_w // 2, cy - target_h // 2), st)
+    bind(map_im)
+
+
 def stamp_map_trefoil(im: Image.Image, cx: int, cy: int, w: int, h: int, fill_col, shadow_col=None):
     """Stamp weathered stencil Trefoil onto an opaque ground/runway map."""
     mask = trefoil_mask(w, h, pad=0, snap_stripes=False)
@@ -642,7 +688,7 @@ def build_spritesheet():
     for tag, fname in [("logo_pmi", "PMI.png"), ("logo_su", "SU.png")]:
         src_p = REF_ROOT / "05_edit/v07/media" / fname
         if src_p.exists():
-            lim = Image.open(src_p).convert("RGBA")
+            lim = load_clean_pill_logo(fname)
             lim_sm = lim.resize((46, 21), Image.Resampling.LANCZOS)
             frames.append((tag, lim_sm))
             lim_ui = lim.resize((132, 62), Image.Resampling.LANCZOS)
@@ -733,15 +779,27 @@ def build_stage1_map():
     full = Image.new("RGB", (400, 2200))
     full.paste(bay_im, (0, 0))
     full.paste(south, (0, 1100))
-    # Paint Originals Trefoil & Three-Stripes onto Runway 04 and island pads
+    # Paint Originals Trefoil, Three-Stripes, PMI & S/U onto Runway 04, Container Yard & Approach Barges
+    pmi_logo = load_clean_pill_logo("PMI.png")
+    su_logo = load_clean_pill_logo("SU.png")
     bind(full)
     stamp_map_trefoil(full, 231, 130, 60, 42, silver, ink)
     for st in range(3):
         rect(206 + st * 18, 25, 10, 22, high)
     for px_c, py_c in [(105, 1520), (305, 1830)]:
         stamp_map_trefoil(full, px_c, py_c, 34, 24, silver, ink)
-    type5(212, 82, "PMI", high, ink, 1, "c")
-    type5(250, 82, "S/U", high, ink, 1, "c")
+
+    stamp_brand_logo(full, pmi_logo, 148, 2015, 78, draw_pad=True)
+    stamp_brand_logo(full, su_logo, 252, 1855, 78, draw_pad=True)
+    stamp_brand_logo(full, pmi_logo, 210, 1660, 72, draw_pad=True)
+    stamp_brand_logo(full, su_logo, 145, 1430, 74, draw_pad=True)
+    stamp_brand_logo(full, pmi_logo, 255, 1230, 74, draw_pad=True)
+    stamp_brand_logo(full, su_logo, 152, 925, 74, draw_pad=True)
+    stamp_brand_logo(full, pmi_logo, 202, 665, 78, draw_pad=True)
+    stamp_brand_logo(full, pmi_logo, 152, 395, 64, draw_pad=True)
+    stamp_brand_logo(full, su_logo, 248, 395, 64, draw_pad=True)
+    stamp_brand_logo(full, pmi_logo, 138, 165, 84, draw_pad=True)
+    stamp_brand_logo(full, su_logo, 231, 78, 84, draw_pad=False)
     full.save(OUT_DIR / "stage1_bay04.png", optimize=True)
     print("Exported stage1_bay04.png (400x2200)")
 
@@ -765,8 +823,8 @@ def build_stage2_map():
     arr[(river_d >= -3) & (river_d < 1)] = ochre[4]
     im = Image.fromarray(arr)
     bind(im)
-    # Refinery decks & rail bridges across thermal trench
-    for by in range(180, 2200, 340):
+    # Refinery decks & rail bridges across thermal trench (including opening bridge at 2110)
+    for by in list(range(180, 2200, 340)) + [2110]:
         face(18, by, 364, 56, slate, 2)
         face(22, by + 4, 356, 48, slate, 3)
         for rx in range(36, 360, 36):
@@ -782,10 +840,12 @@ def build_stage2_map():
         px(rx + 27, ry + 34, cream)
     for _ in range(900):
         px(u(0, rw), u(0, rh), canyon[u(0, 5)])
-    for by in range(180, 2200, 680):
+    pmi_logo = load_clean_pill_logo("PMI.png")
+    su_logo = load_clean_pill_logo("SU.png")
+    for by in list(range(180, 2200, 340)) + [2110]:
         stamp_map_trefoil(im, 200, by + 28, 46, 32, high, ink)
-        type5(105, by + 24, "PMI", silver, ink, 1, "c")
-        type5(295, by + 24, "S/U", silver, ink, 1, "c")
+        stamp_brand_logo(im, pmi_logo, 136, by + 28, 68, draw_pad=False)
+        stamp_brand_logo(im, su_logo, 264, by + 28, 68, draw_pad=False)
         for st in range(3):
             rect(50 + st * 12, by + 10, 6, 36, cream)
             rect(322 + st * 12, by + 10, 6, 36, cream)
@@ -809,14 +869,18 @@ def build_stage3_map():
     for _ in range(1800):
         x, y = u(0, rw), u(0, rh)
         seg(x, y, x + u(2, 9), y, storm[u(2, 5)])
-    # Escort carriers in lower ocean
-    for bx, by in [(115, 2150), (285, 1850), (145, 1520), (275, 1220)]:
-        face(bx - 34, by - 88, 68, 176, deep, 2)
-        face(bx - 28, by - 82, 56, 164, slate, 3)
+    # Escort carriers in lower ocean (including opening carrier at 2380)
+    pmi_logo = load_clean_pill_logo("PMI.png")
+    su_logo = load_clean_pill_logo("SU.png")
+    carriers = [(200, 2380), (140, 2150), (260, 1850), (145, 1520), (255, 1220)]
+    for idx_c, (bx, by) in enumerate(carriers):
+        face(bx - 36, by - 88, 72, 176, deep, 2)
+        face(bx - 30, by - 82, 60, 164, slate, 3)
         for dy in range(-65, 70, 22):
             rect(bx - 2, by + dy, 4, 10, ochre[5])
-        face(bx + 14, by - 35, 12, 46, deep, 4)
-        rect(bx - 22, by + 68, 44, 6, red[4])
+        face(bx + 16, by - 35, 12, 46, deep, 4)
+        rect(bx - 24, by + 68, 48, 6, red[4])
+        stamp_brand_logo(im, pmi_logo if idx_c % 2 == 0 else su_logo, bx, by + 18, 64, draw_pad=False)
     # Citadel fortress deck in top 980px
     face(16, 0, 368, 980, deep, 1)
     for gy in range(20, 960, 48):
@@ -830,8 +894,9 @@ def build_stage3_map():
     type5(200, 360, "RIOT IV", teal[4], ink, 3, "c")
     type5(200, 620, "09", ochre[5], ink, 4, "c")
     stamp_map_trefoil(im, 200, 490, 92, 65, teal[5], ink)
-    type5(112, 486, "PMI", cream, ink, 2, "c")
-    type5(288, 486, "S/U", cream, ink, 2, "c")
+    for cy_d in (820, 220):
+        stamp_brand_logo(im, pmi_logo, 135, cy_d, 78, draw_pad=True)
+        stamp_brand_logo(im, su_logo, 265, cy_d, 78, draw_pad=True)
     for st in range(3):
         rect(164 + st * 28, 720, 16, 120, teal[4])
     im.save(OUT_DIR / "stage3_riot09.png", optimize=True)
@@ -885,4 +950,14 @@ if __name__ == "__main__":
         qa.paste(up, (cx, (240 - up.height) // 2), up)
         cx += up.width + 24
     qa.save(qa_dir / "trefoil_qa.png")
+
+    m1 = Image.open(OUT_DIR / "stage1_bay04.png")
+    m2 = Image.open(OUT_DIR / "stage2_flir07.png")
+    m3 = Image.open(OUT_DIR / "stage3_riot09.png")
+    mqa = Image.new("RGB", (640, 480), (16, 18, 29))
+    mqa.paste(m1.crop((40, 1820, 360, 2060)), (0, 0))
+    mqa.paste(m1.crop((40, 40, 360, 280)), (320, 0))
+    mqa.paste(m2.crop((40, 2020, 360, 2260)), (0, 240))
+    mqa.paste(m3.crop((40, 700, 360, 940)), (320, 240))
+    mqa.save(qa_dir / "map_logos_qa.png")
     print("ALL ASSETS EXPORTED SUCCESSFULLY")
