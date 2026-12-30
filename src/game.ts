@@ -138,7 +138,6 @@ export class ArcadeGame {
   private overdriveTick = 0;
   private trefoilStrikeTick = 0;
   private manualOpen = false;
-  private briefingShown = false;
 
   // Entities
   private nextEnemyId = 1;
@@ -243,13 +242,9 @@ export class ArcadeGame {
     this.bufCanvas.height = this.logicalH;
     this.bufCtx.imageSmoothingEnabled = false;
 
-    const scale = Math.max(1, Math.min(vw / this.logicalW, vh / this.logicalH));
-    const sideReserved = vw >= 1020 && vh >= 520 ? 316 : 16;
-    const availW = Math.max(240, vw - sideReserved);
-    const fitScale = Math.max(1, Math.min(availW / this.logicalW, (vh - 16) / this.logicalH));
-    const finalScale = Math.min(scale, fitScale);
-    const displayW = Math.floor(this.logicalW * finalScale);
-    const displayH = Math.floor(this.logicalH * finalScale);
+    const scale = Math.max(1, Math.min((vw - 16) / this.logicalW, (vh - 16) / this.logicalH));
+    const displayW = Math.floor(this.logicalW * scale);
+    const displayH = Math.floor(this.logicalH * scale);
     this.canvas.width = displayW;
     this.canvas.height = displayH;
     this.canvas.style.width = `${displayW}px`;
@@ -356,7 +351,7 @@ export class ArcadeGame {
 
   // ==================== TITLE ====================
   private updateTitle(inp: InputState): void {
-    const MENU_COUNT = 7;
+    const MENU_COUNT = 6;
     if (inp.upPressed) {
       this.titleMenuIdx = (this.titleMenuIdx + MENU_COUNT - 1) % MENU_COUNT;
       this.audio.tick();
@@ -381,18 +376,18 @@ export class ArcadeGame {
     };
 
     if (inp.leftPressed || inp.rightPressed) {
-      if (this.titleMenuIdx === 3) {
+      if (this.titleMenuIdx === 2) {
         toggleDiff();
         this.audio.tick();
-      } else if (this.titleMenuIdx === 4) {
+      } else if (this.titleMenuIdx === 3) {
         cycleAspect();
         this.audio.tick();
-      } else if (this.titleMenuIdx === 5) {
+      } else if (this.titleMenuIdx === 4) {
         this.settings.crt = !this.settings.crt;
         saveSettings(this.settings);
         this.applyCrtOverlay();
         this.audio.tick();
-      } else if (this.titleMenuIdx === 6) {
+      } else if (this.titleMenuIdx === 5) {
         this.settings.muted = !this.settings.muted;
         saveSettings(this.settings);
         this.audio.setMuted(this.settings.muted);
@@ -401,8 +396,8 @@ export class ArcadeGame {
 
     if (inp.pointerTap) {
       const tapY = inp.pointerTap.y;
-      const menuStart = Math.round(this.logicalH * 0.47);
-      const rowH = 12;
+      const menuStart = Math.round(this.logicalH * 0.49);
+      const rowH = 13;
       const idx = Math.floor((tapY - menuStart + 4) / rowH);
       if (idx >= 0 && idx < MENU_COUNT) {
         this.titleMenuIdx = idx;
@@ -416,23 +411,20 @@ export class ArcadeGame {
       if (this.titleMenuIdx === 0) {
         this.startNewCampaign();
       } else if (this.titleMenuIdx === 1) {
-        this.setManualOpen(true);
-        this.audio.tick();
-      } else if (this.titleMenuIdx === 2) {
         this.phase = 'HI_SCORES';
         this.audio.tick();
-      } else if (this.titleMenuIdx === 3) {
+      } else if (this.titleMenuIdx === 2) {
         toggleDiff();
         this.audio.tick();
-      } else if (this.titleMenuIdx === 4) {
+      } else if (this.titleMenuIdx === 3) {
         cycleAspect();
         this.audio.tick();
-      } else if (this.titleMenuIdx === 5) {
+      } else if (this.titleMenuIdx === 4) {
         this.settings.crt = !this.settings.crt;
         saveSettings(this.settings);
         this.applyCrtOverlay();
         this.audio.tick();
-      } else if (this.titleMenuIdx === 6) {
+      } else if (this.titleMenuIdx === 5) {
         this.settings.muted = !this.settings.muted;
         saveSettings(this.settings);
         this.audio.setMuted(this.settings.muted);
@@ -504,7 +496,6 @@ export class ArcadeGame {
 
     const items = [
       'START MISSION',
-      'SKILLS / MANUAL',
       'HI-SCORE TABLE',
       `MODE: ${this.settings.difficulty.toUpperCase()}`,
       `SCREEN: ${this.settings.aspect.toUpperCase()}`,
@@ -512,10 +503,10 @@ export class ArcadeGame {
       `AUDIO: ${this.settings.muted ? 'MUTE' : 'ON'}`,
     ];
 
-    const menuY = Math.round(h * 0.47);
+    const menuY = Math.round(h * 0.49);
     items.forEach((label, i) => {
       const selected = i === this.titleMenuIdx;
-      const y = menuY + i * 12;
+      const y = menuY + i * 13;
       if (selected) {
         drawType5(ctx, w / 2 - 72, y, '>', PAL.ochre[5], { anchor: 'l' });
       }
@@ -525,10 +516,10 @@ export class ArcadeGame {
       });
     });
 
-    drawType5(ctx, w / 2, h - 28, `CREDIT ${String(this.credits).padStart(2, '0')}  //  5:COIN  V1.4`, PAL.ochre[5], {
+    drawType5(ctx, w / 2, h - 28, `CREDIT ${String(this.credits).padStart(2, '0')}  //  5:COIN  V1.5`, PAL.ochre[5], {
       anchor: 'c',
     });
-    drawType5(ctx, w / 2, h - 15, 'WASD/DRAG  J:FIRE  K:LASER  L:BOMB', PAL.gray, {
+    drawType5(ctx, w / 2, h - 15, 'WASD/ARROWS   K:LASER   L:BOMB', PAL.gray, {
       anchor: 'c',
     });
   }
@@ -575,10 +566,6 @@ export class ArcadeGame {
     this.stageIdx = 0;
     this.audio.coin();
     this.startStage(0);
-    if (!this.briefingShown) {
-      this.briefingShown = true;
-      this.setManualOpen(true);
-    }
   }
 
   private startStage(idx: number): void {
@@ -602,6 +589,7 @@ export class ArcadeGame {
     this.py = this.logicalH - 44;
     this.pBank = 0;
     this.pInvuln = 90;
+    this.input.resetTouchLaser();
     this.phase = 'PLAYING';
     this.updateTouchUiVisibility();
   }
@@ -1533,6 +1521,7 @@ export class ArcadeGame {
         saveSettings(this.settings);
         this.applyCrtOverlay();
       } else {
+        this.input.resetTouchLaser();
         this.phase = 'TITLE';
         this.updateTouchUiVisibility();
       }

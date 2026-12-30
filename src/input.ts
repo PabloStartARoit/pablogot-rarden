@@ -140,22 +140,9 @@ export class InputController {
       btnLaser.addEventListener('pointerdown', (e) => {
         e.stopPropagation();
         this.onFirstGesture();
-        this.touchLaser = true;
-        btnLaser.classList.add('active');
-        try {
-          btnLaser.setPointerCapture(e.pointerId);
-        } catch {
-          // ignore
-        }
+        this.touchLaser = !this.touchLaser;
+        btnLaser.classList.toggle('active', this.touchLaser);
       });
-      const upLaser = (e: PointerEvent) => {
-        e.stopPropagation();
-        this.touchLaser = false;
-        btnLaser.classList.remove('active');
-      };
-      btnLaser.addEventListener('pointerup', upLaser);
-      btnLaser.addEventListener('pointercancel', upLaser);
-      btnLaser.addEventListener('lostpointercapture', upLaser);
     }
     if (btnBomb) {
       btnBomb.addEventListener('pointerdown', (e) => {
@@ -182,6 +169,11 @@ export class InputController {
 
   public isTouchActive(): boolean {
     return this.isTouchDevice;
+  }
+
+  public resetTouchLaser(): void {
+    this.touchLaser = false;
+    document.getElementById('btn-laser')?.classList.remove('active');
   }
 
   public poll(autoFire: boolean): InputState {

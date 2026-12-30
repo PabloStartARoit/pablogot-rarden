@@ -78,7 +78,7 @@ export class ArcadeAudio {
     }
     if (!this.bgmEl) {
       const emb = window.__EMBEDDED_ASSETS__;
-      const src = emb?.bgmMp3 ? dataUriToBlobUrl(emb.bgmMp3) : './assets/bgm.mp3?v=1.4';
+      const src = emb?.bgmMp3 ? dataUriToBlobUrl(emb.bgmMp3) : './assets/bgm.mp3?v=1.5';
       const audio = new Audio(src);
       audio.loop = true;
       audio.preload = 'auto';

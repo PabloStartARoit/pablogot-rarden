@@ -17,46 +17,7 @@
         <canvas id="game-canvas"></canvas>
       </div>
 
-      <aside id="side-movelist" aria-label="按键与技能速查卡">
-        <div class="ml-header">
-          <img class="brand-pill" src="./assets/pmi_logo.png?v=1.4" alt="PMI PABLOMADEIT" />
-          <img class="brand-pill" src="./assets/su_logo.png?v=1.4" alt="S/U SUBUNION" />
-          <span class="ml-title">按键与技能速查</span>
-        </div>
-        <div class="ml-section">
-          <div class="ml-sec-title">基础操控</div>
-          <div class="ml-row"><kbd>WASD / ↑↓←→</kbd><span>战机移动（手机拖拽）</span></div>
-          <div class="ml-row"><kbd>5 / Q</kbd><span>投币续关（+1 CREDIT）</span></div>
-          <div class="ml-row"><kbd>P / ESC</kbd><span>暂停 / 设置</span></div>
-          <div class="ml-row"><kbd>H</kbd><span>开关完整技能图鉴</span></div>
-        </div>
-        <div class="ml-section">
-          <div class="ml-sec-title">三大武器与技能</div>
-          <div class="ml-skill">
-            <div class="ml-skill-head"><kbd>J / Z / Space</kbd><strong>火神炮 &amp; 追踪导弹</strong></div>
-            <p>默认自动连射；Lv.1~4 扩充弹幕，Lv.3 起附带自动索敌导弹。</p>
-          </div>
-          <div class="ml-skill">
-            <div class="ml-skill-head"><kbd>按住 K / X / Shift</kbd><strong class="cyan">双联等离子激光</strong></div>
-            <p>贯穿全屏高伤光束专克 Boss；按住期间自动降速进入精密走位。</p>
-          </div>
-          <div class="ml-skill">
-            <div class="ml-skill-head"><kbd>L / C / B</kbd><strong class="gold">三叶草全屏空袭</strong></div>
-            <p>消耗 1 颗 B 徽章：三道斜杠激光洗地 + 全屏清弹转分数 + 短暂无敌。</p>
-          </div>
-        </div>
-        <div class="ml-section">
-          <div class="ml-sec-title">空投补给</div>
-          <div class="ml-drops">
-            <div><span class="drop-tag drop-p">P</span> 主炮升级</div>
-            <div><span class="drop-tag drop-m"><svg viewBox="2 0 282 198" width="14" height="10" fill="currentColor" aria-hidden="true"><path d="M262.9,128.7c-1.8,3.5-4.9,8.2-7.7,11.1H30c-1.8-2.2-5.8-7.3-7.4-11.1H262.9z M246.1,151.2H39.3c3.3,4,6.8,7.5,10.6,10.1h184.6C239.2,158.7,243.4,155.2,246.1,151.2z M220.6,172h-56.8c-1.6,9-1.6,17.4-1.6,23.4C178.8,194.3,200.6,186.8,220.6,172z M284,55.3c-25.9,1.6-63.1,19-87.2,47.3c-4.4,5.1-8.4,10.1-11.5,15.5h83.1C279.8,95.7,285.6,73.4,284,55.3z M122.8,195.4c0.3-5.9,0.3-14.3-0.9-23.4H64.7C85.1,186.8,106.9,194.3,122.8,195.4z M142.7,197.2c6-6.2,12.2-14.6,17.7-25.2h-35.6C130.8,182.6,136.3,191,142.7,197.2z M100.3,118c-3.1-5.3-7.3-10.4-11.5-15.5C64.7,74.3,27.3,56.8,2,55.3c-1.8,18.1,3.9,40.4,15,62.7H100.3z M178.8,118c0.5-6.4,1.1-12.6,1.1-19.9c0-39.4-17.7-80-37.1-98.1c-19.6,18.1-36.9,58.7-36.9,98.1c0,7.3,0,13.5,1.1,19.9H178.8z"/></svg></span> +2500 &amp; 5秒极速超载</div>
-            <div><span class="drop-tag drop-b">B</span> 大招 +1</div>
-            <div><span class="drop-tag drop-1">1</span> 残机 +1</div>
-          </div>
-        </div>
-      </aside>
-
-      <button id="btn-manual" class="px-btn px-btn-manual" type="button">? 技能/按键 [H]</button>
+      <button id="btn-manual" class="px-btn px-btn-manual" type="button">?</button>
 
       <div id="crt-overlay" aria-hidden="true"></div>
 
@@ -66,70 +27,34 @@
           <button id="btn-pause" class="px-btn px-btn-pause" type="button">II</button>
         </div>
         <div class="touch-bottom-bar">
-          <button id="btn-laser" class="px-btn px-btn-laser" type="button">LASER</button>
-          <button id="btn-bomb" class="px-btn px-btn-bomb" type="button">BOMB</button>
+          <button id="btn-laser" class="px-btn px-btn-laser" type="button" aria-label="镭射开关" title="镭射开关">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+              <line x1="8" y1="3" x2="8" y2="21" />
+              <line x1="16" y1="3" x2="16" y2="21" />
+              <path d="M5 17l7-5 7 5" stroke-width="1.8" />
+            </svg>
+          </button>
+          <button id="btn-bomb" class="px-btn px-btn-bomb" type="button" aria-label="释放炸弹" title="释放炸弹">
+            <svg viewBox="2 0 282 198" width="24" height="17" fill="currentColor" aria-hidden="true">
+              <path d="M262.9,128.7c-1.8,3.5-4.9,8.2-7.7,11.1H30c-1.8-2.2-5.8-7.3-7.4-11.1H262.9z M246.1,151.2H39.3c3.3,4,6.8,7.5,10.6,10.1h184.6C239.2,158.7,243.4,155.2,246.1,151.2z M220.6,172h-56.8c-1.6,9-1.6,17.4-1.6,23.4C178.8,194.3,200.6,186.8,220.6,172z M284,55.3c-25.9,1.6-63.1,19-87.2,47.3c-4.4,5.1-8.4,10.1-11.5,15.5h83.1C279.8,95.7,285.6,73.4,284,55.3z M122.8,195.4c0.3-5.9,0.3-14.3-0.9-23.4H64.7C85.1,186.8,106.9,194.3,122.8,195.4z M142.7,197.2c6-6.2,12.2-14.6,17.7-25.2h-35.6C130.8,182.6,136.3,191,142.7,197.2z M100.3,118c-3.1-5.3-7.3-10.4-11.5-15.5C64.7,74.3,27.3,56.8,2,55.3c-1.8,18.1,3.9,40.4,15,62.7H100.3z M178.8,118c0.5-6.4,1.1-12.6,1.1-19.9c0-39.4-17.7-80-37.1-98.1c-19.6,18.1-36.9,58.7-36.9,98.1c0,7.3,0,13.5,1.1,19.9H178.8z"/>
+            </svg>
+          </button>
         </div>
       </div>
 
-      <div id="manual-modal" class="hidden" role="dialog" aria-modal="true" aria-labelledby="manual-title">
+      <div id="manual-modal" class="hidden" role="dialog" aria-modal="true" aria-label="按键说明">
         <div class="manual-card">
           <div class="manual-head">
-            <div>
-              <div class="manual-sub">
-                <img class="brand-pill" src="./assets/pmi_logo.png?v=1.4" alt="PMI" />
-                <img class="brand-pill" src="./assets/su_logo.png?v=1.4" alt="S/U" />
-                <span>ORIGINALS // STRIPELIF3 TACTICAL BRIEFING</span>
-              </div>
-              <h2 id="manual-title">战机按键与技能图鉴</h2>
-            </div>
+            <span class="manual-title">按键说明</span>
             <button id="btn-manual-x" class="px-btn px-btn-close-sm" type="button">✕</button>
           </div>
-
-          <div class="manual-grid">
-            <section class="manual-box">
-              <h3>1. 基础操控</h3>
-              <ul>
-                <li><kbd>WASD</kbd> / <kbd>↑↓←→</kbd>：控制战机飞行（手机端支持全屏 1:1 相对拖拽，不遮挡视野）。</li>
-                <li><kbd>Enter</kbd> / <kbd>1</kbd>：确认 / 开始出击。</li>
-                <li><kbd>5</kbd> / <kbd>Q</kbd>：投币（续关或增加可用 Credit）。</li>
-                <li><kbd>P</kbd> / <kbd>Esc</kbd>：暂停战斗 / 切换 CRT 扫描线。</li>
-                <li><kbd>H</kbd> / <kbd>?</kbd>：随时打开或关闭本技能图鉴。</li>
-              </ul>
-            </section>
-
-            <section class="manual-box">
-              <h3>2. 空投补给与被动觉醒</h3>
-              <ul>
-                <li><span class="drop-tag drop-p">P</span> <strong>火力芯片</strong>：主炮 Lv.1 → Lv.4 强化（满级再拾取 +2000 分）。</li>
-                <li><span class="drop-tag drop-m"><svg viewBox="2 0 282 198" width="14" height="10" fill="currentColor" aria-hidden="true"><path d="M262.9,128.7c-1.8,3.5-4.9,8.2-7.7,11.1H30c-1.8-2.2-5.8-7.3-7.4-11.1H262.9z M246.1,151.2H39.3c3.3,4,6.8,7.5,10.6,10.1h184.6C239.2,158.7,243.4,155.2,246.1,151.2z M220.6,172h-56.8c-1.6,9-1.6,17.4-1.6,23.4C178.8,194.3,200.6,186.8,220.6,172z M284,55.3c-25.9,1.6-63.1,19-87.2,47.3c-4.4,5.1-8.4,10.1-11.5,15.5h83.1C279.8,95.7,285.6,73.4,284,55.3z M122.8,195.4c0.3-5.9,0.3-14.3-0.9-23.4H64.7C85.1,186.8,106.9,194.3,122.8,195.4z M142.7,197.2c6-6.2,12.2-14.6,17.7-25.2h-35.6C130.8,182.6,136.3,191,142.7,197.2z M100.3,118c-3.1-5.3-7.3-10.4-11.5-15.5C64.7,74.3,27.3,56.8,2,55.3c-1.8,18.1,3.9,40.4,15,62.7H100.3z M178.8,118c0.5-6.4,1.1-12.6,1.1-19.9c0-39.4-17.7-80-37.1-98.1c-19.6,18.1-36.9,58.7-36.9,98.1c0,7.3,0,13.5,1.1,19.9H178.8z"/></svg></span> <strong>三叶草徽章（STRIPELIF3 超载）</strong>：立得 +2500 分，并激活 <strong>5 秒三道杠极速连射</strong>（主炮射速提升 50% + 蓝白曳光弹）。</li>
-                <li><span class="drop-tag drop-b">B</span> <strong>战术炸弹</strong>：全屏大招次数 +1（上限 6 颗）。</li>
-                <li><span class="drop-tag drop-1">1</span> <strong>1UP 战机</strong>：残机生命 +1（上限 5 架）。</li>
-              </ul>
-            </section>
+          <div class="mini-keys">
+            <div class="mini-row"><kbd>WASD / ↑↓←→</kbd><span>移动（自动射击）</span></div>
+            <div class="mini-row"><kbd>K</kbd><span>激光</span><kbd>L</kbd><span>炸弹</span></div>
+            <div class="mini-row"><kbd>手机触屏</kbd><span>拖动飞机，单击图标开镭射/放炸弹</span></div>
           </div>
-
-          <section class="manual-box manual-skills">
-            <h3>3. 三大主动武器与技能</h3>
-            <div class="skill-cards">
-              <div class="skill-item">
-                <div class="skill-title"><kbd>J</kbd> / <kbd>Z</kbd> / <kbd>Space</kbd> <span>火神散射机炮 &amp; 追踪导弹</span></div>
-                <p>默认自动连射。Lv.1 双发机炮；Lv.2 追加斜向散弹；Lv.3 起每轮发射自动索敌追踪导弹；Lv.4 广角四向火力，最适合清理杂兵机群。</p>
-              </div>
-              <div class="skill-item skill-cyan">
-                <div class="skill-title"><kbd>按住 K</kbd> / <kbd>X</kbd> / <kbd>Shift</kbd> / <span>触屏 LASER</span> <span>双联等离子聚焦激光</span></div>
-                <p>发射贯穿全屏的双联高压蓝色激光，可穿透前排持续灼烧后排炮台与 Boss。<strong>按住期间战机移速微降</strong>，方便在密集弹幕中精密微调走位。</p>
-              </div>
-              <div class="skill-item skill-gold">
-                <div class="skill-title"><kbd>L</kbd> / <kbd>C</kbd> / <kbd>B</kbd> / <span>触屏 BOMB</span> <span>三叶草全屏空袭大招</span></div>
-                <p>消耗 1 颗左下角蓝底 <strong>B</strong> 徽章，召唤<strong>三道斜杠激光洗地 + 巨型三叶草全息印记 + 三环冲击波</strong>：瞬间清除全屏敌弹并转为奖励分、重创全屏敌机并获得短暂无敌保命。</p>
-              </div>
-            </div>
-          </section>
-
           <div class="manual-footer">
-            <button id="btn-manual-close" class="px-btn px-btn-launch" type="button">
-              开始 / 继续战斗 [Enter / Space / H]
-            </button>
+            <button id="btn-manual-close" class="px-btn px-btn-launch" type="button">知道了</button>
           </div>
         </div>
       </div>
