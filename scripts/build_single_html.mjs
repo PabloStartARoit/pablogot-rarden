@@ -26,13 +26,18 @@ const cssContent = fs.readFileSync(path.join(distAssetsDir, cssFile), 'utf-8');
 const jsContent = fs.readFileSync(path.join(distAssetsDir, jsFile), 'utf-8').replace(/<\/script>/gi, '<\\/script>');
 
 const embeddedAssets = {
-  spritesPng: toDataUri(path.join(assetsDir, 'sprites.png'), 'image/png'),
-  spritesJson: JSON.parse(fs.readFileSync(path.join(assetsDir, 'sprites.json'), 'utf-8')),
-  stage1: toDataUri(path.join(assetsDir, 'stage1_bay04.png'), 'image/png'),
-  stage2: toDataUri(path.join(assetsDir, 'stage2_flir07.png'), 'image/png'),
-  stage3: toDataUri(path.join(assetsDir, 'stage3_riot09.png'), 'image/png'),
-  titleLogo: fs.existsSync(path.join(assetsDir, 'title_logo.png'))
-    ? toDataUri(path.join(assetsDir, 'title_logo.png'), 'image/png')
+  spritesPng: toDataUri(path.join(assetsDir, 'sprites.webp'), 'image/webp'),
+  spritesJson: JSON.parse(
+    fs
+      .readFileSync(path.join(rootDir, 'src', 'spritesMeta.ts'), 'utf-8')
+      .replace(/^[\s\S]*?SPRITES_META[^=]*=\s*/, '')
+      .replace(/;\s*$/, '')
+  ),
+  stage1: toDataUri(path.join(assetsDir, 'stage1_bay04.webp'), 'image/webp'),
+  stage2: toDataUri(path.join(assetsDir, 'stage2_flir07.webp'), 'image/webp'),
+  stage3: toDataUri(path.join(assetsDir, 'stage3_riot09.webp'), 'image/webp'),
+  titleLogo: fs.existsSync(path.join(assetsDir, 'title_logo.webp'))
+    ? toDataUri(path.join(assetsDir, 'title_logo.webp'), 'image/webp')
     : undefined,
   coverBg: fs.existsSync(path.join(assetsDir, 'cover_bg.webp'))
     ? toDataUri(path.join(assetsDir, 'cover_bg.webp'), 'image/webp')

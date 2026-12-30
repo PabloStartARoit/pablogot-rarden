@@ -59,34 +59,49 @@ function buildShadowAtlas(spritesImg: HTMLImageElement): HTMLCanvasElement {
 }
 
 export async function loadAllAssets(onProgress: (p: number) => void): Promise<GameAssets> {
+  const emb = window.__EMBEDDED_ASSETS__;
+  const v = '?v=2.1';
   let done = 0;
-  const total = 7;
+  const total = 3;
   const step = <T>(p: Promise<T>): Promise<T> =>
-    p.then((v) => {
+    p.then((val) => {
       done += 1;
       onProgress(done / total);
-      return v;
+      return val;
     });
 
-  const emb = window.__EMBEDDED_ASSETS__;
-  const v = '?v=2.0';
-  const [spritesImg, spritesJson, map1, map2, map3, titleLogo, coverBg] = await Promise.all([
-    step(loadImage(emb ? emb.spritesPng : `./assets/sprites.png${v}`)),
-    step(Promise.resolve(emb ? emb.spritesJson : SPRITES_META)),
-    step(loadImage(emb ? emb.stage1 : `./assets/stage1_bay04.png${v}`)),
-    step(loadImage(emb ? emb.stage2 : `./assets/stage2_flir07.png${v}`)),
-    step(loadImage(emb ? emb.stage3 : `./assets/stage3_riot09.png${v}`)),
-    step(emb ? (emb.titleLogo ? loadOptionalImage(emb.titleLogo) : Promise.resolve(null)) : loadOptionalImage(`./assets/title_logo.png${v}`)),
-    step(emb ? (emb.coverBg ? loadOptionalImage(emb.coverBg) : Promise.resolve(null)) : loadOptionalImage(`./assets/cover_bg.webp${v}`)),
+  // Critical instant-boot path: only sprite sheet + Stage 1 + title logo
+  const [spritesImg, map1, titleLogo] = await Promise.all([
+    step(loadImage(emb ? emb.spritesPng : `./assets/sprites.webp${v}`)),
+    step(loadImage(emb ? emb.stage1 : `./assets/stage1_bay04.webp${v}`)),
+    step(emb ? (emb.titleLogo ? loadOptionalImage(emb.titleLogo) : Promise.resolve(null)) : loadOptionalImage(`./assets/title_logo.webp${v}`)),
   ]);
 
-  const shadowImg = buildShadowAtlas(spritesImg);
-  return {
+  const assets: GameAssets = {
     spritesImg,
-    shadowImg,
-    sprites: spritesJson,
-    stageMaps: [map1, map2, map3],
+    shadowImg: buildShadowAtlas(spritesImg),
+    sprites: emb ? emb.spritesJson : SPRITES_META,
+    stageMaps: [map1, map1, map1],
     titleLogo,
-    coverBg,
+    coverBg: null,
   };
+
+  // Progressive background prefetch (never blocks entering Title or Stage 1!)
+  const bgSrc = emb ? emb.coverBg : `./assets/cover_bg.webp${v}`;
+  const m2Src = emb ? emb.stage2 : `./assets/stage2_flir07.webp${v}`;
+  const m3Src = emb ? emb.stage3 : `./assets/stage3_riot09.webp${v}`;
+
+  if (bgSrc) {
+    void loadOptionalImage(bgSrc).then((im) => {
+      if (im) assets.coverBg = im;
+    });
+  }
+  void loadOptionalImage(m2Src).then((im) => {
+    if (im) assets.stageMaps[1] = im;
+  });
+  void loadOptionalImage(m3Src).then((im) => {
+    if (im) assets.stageMaps[2] = im;
+  });
+
+  return assets;
 }

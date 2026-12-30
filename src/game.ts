@@ -3,6 +3,7 @@ import { ArcadeAudio, BeatInfo } from './audio';
 import { InputController, InputState } from './input';
 import { PAL } from './palette';
 import { drawType5 } from './pixelFont';
+import { createPerkIconCanvas } from './pixelIcons';
 import {
   EndlessWaveSpec,
   PerkDef,
@@ -171,6 +172,8 @@ export class ArcadeGame {
   private pMissileCd = 0;
   private pDroneCd = 0;
   private pLaserActive = false;
+  private laserEnergy = 0;
+  private laserDepleted = true;
   private overdriveTick = 0;
   private trefoilStrikeTick = 0;
   private manualOpen = false;
@@ -501,7 +504,7 @@ export class ArcadeGame {
       drawType5(ctx, w / 2, 50, 'RARDEN', PAL.redTitle, { scale: 3, anchor: 'c' });
     }
 
-    drawType5(ctx, w / 2, Math.round(h * 0.35), 'ENDLESS ROGUE // V2.0', PAL.teal[5], { anchor: 'c' });
+    drawType5(ctx, w / 2, Math.round(h * 0.35), 'ENDLESS ROGUE // V2.1', PAL.teal[5], { anchor: 'c' });
     this.drawSprite('trefoil_badge', w / 2 - 46, Math.round(h * 0.42), false);
     this.drawSprite('logo_pmi', 34, h - 46, false);
     this.drawSprite('logo_su', w - 34, h - 46, false);
@@ -529,7 +532,7 @@ export class ArcadeGame {
       ctx,
       w / 2,
       h - 28,
-      `BEST ${String(this.topScore).padStart(7, '0')}  W${this.career.bestWave}  //  V2.0`,
+      `BEST ${String(this.topScore).padStart(7, '0')}  W${this.career.bestWave}  //  V2.1`,
       PAL.ochre[5],
       { anchor: 'c' }
     );
@@ -599,6 +602,8 @@ export class ArcadeGame {
     this.pMaxLives = 5;
     this.pBombs = 3;
     this.pPower = 1;
+    this.laserEnergy = 0;
+    this.laserDepleted = true;
     this.overdriveTick = 0;
     this.trefoilStrikeTick = 0;
     this.scrollDist = 0;
@@ -657,16 +662,61 @@ export class ArcadeGame {
     if (label) label.textContent = `WAVE ${this.waveNum} CLEAR · 强化三选一`;
     if (container) {
       container.innerHTML = '';
+      const rarityLabel: Record<string, string> = {
+        common: 'COMMON',
+        rare: 'RARE',
+        epic: 'EPIC',
+        legendary: 'LEGEND',
+      };
       choices.forEach((p, idx) => {
         const cur = getPerkStack(this.perks, p.id);
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = `rogue-card rogue-card-${p.rarity}${idx === 0 ? ' selected' : ''}`;
-        const lvlText = p.maxStacks === 0 ? '补给' : cur === 0 ? 'NEW' : `Lv.${cur}→${cur + 1}`;
-        btn.innerHTML =
-          `<div class="rogue-card-top"><span class="rogue-icon" style="background:${p.color};color:#060915">${p.icon}</span><span class="rogue-lvl">${lvlText}</span></div>` +
-          `<div class="rogue-name">${p.name}</div>` +
-          `<div class="rogue-desc">${p.desc}</div>`;
+
+        const top = document.createElement('div');
+        top.className = 'rogue-card-top';
+        const iconFrame = document.createElement('div');
+        iconFrame.className = 'rogue-icon-frame';
+        iconFrame.appendChild(createPerkIconCanvas(p.id));
+        top.appendChild(iconFrame);
+
+        const meta = document.createElement('div');
+        meta.className = 'rogue-meta';
+        const rar = document.createElement('div');
+        rar.className = 'rogue-rarity';
+        rar.textContent = `[${idx + 1}] ${rarityLabel[p.rarity] ?? 'COMMON'}`;
+        meta.appendChild(rar);
+
+        if (p.maxStacks > 0) {
+          const pips = document.createElement('div');
+          pips.className = 'rogue-pips';
+          for (let s = 0; s < p.maxStacks; s++) {
+            const pip = document.createElement('span');
+            pip.className = s < cur ? 'rogue-pip filled' : s === cur ? 'rogue-pip next' : 'rogue-pip';
+            pips.appendChild(pip);
+          }
+          meta.appendChild(pips);
+        } else {
+          const sup = document.createElement('div');
+          sup.className = 'rogue-rarity';
+          sup.style.color = '#83e4da';
+          sup.textContent = 'SUPPLY';
+          meta.appendChild(sup);
+        }
+        top.appendChild(meta);
+
+        const nameEl = document.createElement('div');
+        nameEl.className = 'rogue-name';
+        nameEl.textContent = p.name;
+
+        const descEl = document.createElement('div');
+        descEl.className = 'rogue-desc';
+        descEl.textContent = p.desc;
+
+        btn.appendChild(top);
+        btn.appendChild(nameEl);
+        btn.appendChild(descEl);
         btn.addEventListener('click', () => {
           this.audio.unlock();
           this.applyPerkChoice(idx);
@@ -778,16 +828,31 @@ export class ArcadeGame {
       this.screenFlash = Math.max(this.screenFlash, 4);
     }
 
-    // Weapons
-    this.pLaserActive = inp.laser;
+    // Weapons (Laser requires charged energy bar; empty locks until recharged to 50% via attacks)
     if (this.pFireCd > 0) this.pFireCd -= 1;
     if (this.pMissileCd > 0) this.pMissileCd -= 1;
     if (this.pDroneCd > 0) this.pDroneCd -= 1;
 
-    if (inp.laser) {
+    const canFireLaser = !this.laserDepleted && this.laserEnergy > 0;
+    if (inp.laser && !canFireLaser) {
+      this.input.resetTouchLaser();
+    }
+    this.pLaserActive = inp.laser && canFireLaser;
+    document.getElementById('btn-laser')?.classList.toggle('depleted', this.laserDepleted);
+
+    if (this.pLaserActive) {
       this.audio.laser();
+      const drain = Math.max(0.24, 0.46 - plasmaLv * 0.055);
+      this.laserEnergy = Math.max(0, this.laserEnergy - drain);
       if (this.waveTick % 3 === 0) this.applyLaserDamage();
-    } else if (inp.fire && this.pFireCd <= 0) {
+      if (this.laserEnergy <= 0) {
+        this.laserEnergy = 0;
+        this.pLaserActive = false;
+        this.laserDepleted = true;
+        this.input.resetTouchLaser();
+        this.texts.push({ x: this.px, y: this.py - 18, text: 'LASER EMPTY', color: PAL.red[4], tick: 0 });
+      }
+    } else if ((inp.fire || inp.laser) && this.pFireCd <= 0) {
       this.fireMainWeapon();
       this.pFireCd = this.overdriveTick > 0 ? 4 : 6;
     }
@@ -1051,10 +1116,24 @@ export class ArcadeGame {
     }
   }
 
+  private chargeLaser(amount: number): void {
+    if (this.pLaserActive) return;
+    const bonus = 1 + getPerkStack(this.perks, 'plasma') * 0.25;
+    this.laserEnergy = Math.min(100, this.laserEnergy + amount * bonus);
+    if (this.laserDepleted && this.laserEnergy >= 50) {
+      this.laserDepleted = false;
+      this.texts.push({ x: this.px, y: this.py - 18, text: 'LASER READY', color: '#55dcff', tick: 0 });
+      this.audio.laserReady();
+    }
+  }
+
   private damageEnemy(e: Enemy, dmg: number, hitX: number, hitY: number): void {
     if (e.dead) return;
     e.hp -= dmg;
     e.hitFlash = 4;
+    if (!this.pLaserActive) {
+      this.chargeLaser(1.7);
+    }
     if (e.kind === 'boss' && Math.random() < 0.35) {
       this.explosions.push({ x: hitX, y: hitY, size: 8, seed: 0, tick: 0, delay: 0 });
     }
@@ -1072,6 +1151,7 @@ export class ArcadeGame {
     this.comboTimer = 240;
     if (this.comboCount > this.maxCombo) this.maxCombo = this.comboCount;
     this.chargeReactor(e.kind === 'boss' ? 12 : e.kind === 'gunship' ? 3 : 1);
+    this.chargeLaser(3.5);
 
     // Chain Napalm perk shrapnel burst
     const napalmLv = getPerkStack(this.perks, 'napalm');
@@ -1240,6 +1320,7 @@ export class ArcadeGame {
         this.comboTimer = Math.max(this.comboTimer, 180);
         this.addScore(Math.round((100 + thrusterLv * 35) * this.getScoreMultiplier()));
         this.chargeReactor(1);
+        this.chargeLaser(2.5);
         this.explosions.push({ x: b.x, y: b.y, size: 8, seed: 2, tick: 0, delay: 0 });
       }
     }
@@ -1672,15 +1753,44 @@ export class ArcadeGame {
 
     drawType5(ctx, w - 12, h - 17, this.wave.sectorCode, PAL.cream, { anchor: 'r' });
 
+    // Segmented Pixel Laser Energy Bar (bottom-center)
+    const barW = 68;
+    const bx = Math.round((w - barW) / 2);
+    const by = h - 14;
+    const fillW = Math.round((this.laserEnergy / 100) * barW);
+    const lbl = this.laserDepleted ? 'CHARGE' : 'LSR';
+    const lblCol = this.laserDepleted ? (this.tickCount % 20 < 10 ? '#ff6530' : '#fff19c') : '#55dcff';
+    drawType5(ctx, w / 2, by - 9, lbl, lblCol, { anchor: 'c' });
+    ctx.fillStyle = PAL.ink;
+    ctx.fillRect(bx - 1, by - 1, barW + 2, 7);
+    ctx.fillStyle = '#1e2935';
+    ctx.fillRect(bx, by, barW, 5);
+    if (fillW > 0) {
+      const barCol = this.laserDepleted
+        ? this.tickCount % 16 < 8 ? '#ff6530' : '#a21e25'
+        : this.laserEnergy >= 99
+          ? '#fffdd7'
+          : '#55dcff';
+      ctx.fillStyle = barCol;
+      ctx.fillRect(bx, by, fillW, 5);
+      ctx.fillStyle = this.laserDepleted ? '#ffa050' : '#1464dc';
+      ctx.fillRect(bx, by + 3, fillW, 2);
+    }
+    // 50% unlock notch + segment ticks
+    ctx.fillStyle = PAL.ink;
+    for (let sx = 1; sx < 4; sx++) {
+      ctx.fillRect(bx + Math.round((barW * sx) / 4), by, 1, 5);
+    }
+    ctx.fillStyle = PAL.cream;
+    ctx.fillRect(bx + Math.round(barW / 2), by - 1, 1, 1);
+
     if (this.overdriveTick > 0) {
-      const barW = 72;
-      const bx = Math.round((w - barW) / 2);
-      const by = h - 17;
-      drawType5(ctx, w / 2, by - 9, 'OVERDRIVE', PAL.teal[5], { anchor: 'c' });
+      const obY = h - 30;
+      drawType5(ctx, w / 2, obY - 9, 'OVERDRIVE', PAL.teal[5], { anchor: 'c' });
       ctx.fillStyle = PAL.ink;
-      ctx.fillRect(bx - 1, by - 1, barW + 2, 5);
+      ctx.fillRect(bx - 1, obY - 1, barW + 2, 5);
       ctx.fillStyle = '#55dcff';
-      ctx.fillRect(bx, by, Math.min(barW, Math.round((this.overdriveTick / 300) * barW)), 3);
+      ctx.fillRect(bx, obY, Math.min(barW, Math.round((this.overdriveTick / 300) * barW)), 3);
     }
   }
 

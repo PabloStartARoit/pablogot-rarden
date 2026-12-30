@@ -265,12 +265,19 @@ kbd {
   pointer-events: none;
 }
 
-/* Roguelike 3-Card Draft Modal */
+/* Roguelike 3-Card Draft Modal — 16-bit Pixel Art Double-Bevel Frame */
 #rogue-modal {
   position: fixed;
   inset: 0;
   z-index: 35;
-  background: rgba(4, 8, 22, 0.84);
+  background:
+    repeating-linear-gradient(
+      to bottom,
+      rgba(6, 9, 21, 0.88) 0px,
+      rgba(6, 9, 21, 0.88) 2px,
+      rgba(3, 5, 14, 0.94) 2px,
+      rgba(3, 5, 14, 0.94) 4px
+    );
   display: flex;
   align-items: center;
   justify-content: center;
@@ -293,96 +300,179 @@ kbd {
 .rogue-sub {
   font-size: 11px;
   color: #55dcff;
-  letter-spacing: 1.5px;
-  margin-bottom: 3px;
+  letter-spacing: 2px;
+  text-shadow: 2px 2px 0 #10121d;
+  margin-bottom: 4px;
 }
 
 .rogue-title {
   font-size: 18px;
   font-weight: 700;
   color: #fadc75;
+  text-shadow: 2px 2px 0 #10121d;
 }
 
 .rogue-cards {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 10px;
+  gap: 12px;
 }
 
 @media (max-width: 520px) {
   .rogue-cards {
     grid-template-columns: 1fr;
-    gap: 8px;
+    gap: 10px;
   }
 }
 
 .rogue-card {
+  position: relative;
   pointer-events: auto;
   cursor: pointer;
-  background: linear-gradient(180deg, #101b38 0%, #090f22 100%);
-  border: 2px solid #395880;
-  padding: 12px 10px;
+  background: #10162b;
+  border: 2px solid #10121d;
+  border-radius: 0;
+  padding: 12px 10px 10px;
   text-align: left;
   color: #fffdd7;
   font-family: inherit;
-  box-shadow: 0 4px 0 #040711;
-  transition: transform 0.1s ease, border-color 0.1s ease;
+  box-shadow:
+    inset 2px 2px 0 #6386a1,
+    inset -2px -2px 0 #070b18,
+    0 0 0 2px #dee3cb,
+    4px 4px 0 #04060e;
+}
+
+.rogue-card-rare {
+  box-shadow:
+    inset 2px 2px 0 #36c2c2,
+    inset -2px -2px 0 #0a2933,
+    0 0 0 2px #83e4da,
+    4px 4px 0 #04060e;
+}
+
+.rogue-card-epic {
+  background: #0d1a38;
+  box-shadow:
+    inset 2px 2px 0 #55dcff,
+    inset -2px -2px 0 #092154,
+    0 0 0 2px #55dcff,
+    4px 4px 0 #04060e;
+}
+
+.rogue-card-legendary {
+  background: #2b1d0d;
+  box-shadow:
+    inset 2px 2px 0 #fff19c,
+    inset -2px -2px 0 #6c3e2b,
+    0 0 0 2px #fadc75,
+    4px 4px 0 #04060e;
 }
 
 .rogue-card:hover,
 .rogue-card.selected {
-  transform: translateY(-2px);
-  border-color: #fadc75;
-  box-shadow: 0 0 18px rgba(250, 220, 117, 0.35);
+  transform: translate(-2px, -2px);
+  box-shadow:
+    inset 2px 2px 0 #fffdd7,
+    inset -2px -2px 0 #6c3e2b,
+    0 0 0 2px #fadc75,
+    6px 6px 0 #04060e;
 }
 
-.rogue-card-rare { border-color: #36c2c2; }
-.rogue-card-epic { border-color: #55dcff; }
-.rogue-card-legendary { border-color: #fff19c; background: linear-gradient(180deg, #2d210f 0%, #0e0b16 100%); }
+.rogue-card.selected::before {
+  content: '►';
+  position: absolute;
+  top: 6px;
+  right: 8px;
+  color: #fadc75;
+  font-size: 11px;
+  text-shadow: 1px 1px 0 #10121d;
+}
 
 .rogue-card-top {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  margin-bottom: 6px;
+  gap: 8px;
+  margin-bottom: 8px;
 }
 
-.rogue-icon {
-  display: inline-flex;
+.rogue-icon-frame {
+  width: 40px;
+  height: 40px;
+  flex: 0 0 40px;
+  display: flex;
   align-items: center;
   justify-content: center;
-  width: 24px;
-  height: 24px;
-  font-size: 13px;
-  font-weight: 700;
-  background: #1464dc;
-  color: #fffdd7;
-  border: 1px solid #fffdd7;
+  background: #060915;
+  border: 2px solid #10121d;
+  box-shadow: inset 1px 1px 0 #395880, inset -1px -1px 0 #1e2935;
 }
 
-.rogue-lvl {
-  font-size: 10px;
-  color: #55dcff;
+.rogue-icon-cv {
+  width: 32px;
+  height: 32px;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  display: block;
+}
+
+.rogue-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.rogue-rarity {
+  font-size: 9px;
+  letter-spacing: 1px;
   font-weight: 700;
+  color: #adb8ac;
+}
+
+.rogue-card-rare .rogue-rarity { color: #83e4da; }
+.rogue-card-epic .rogue-rarity { color: #55dcff; }
+.rogue-card-legendary .rogue-rarity { color: #fff19c; }
+
+.rogue-pips {
+  display: flex;
+  gap: 3px;
+}
+
+.rogue-pip {
+  width: 8px;
+  height: 6px;
+  background: #1e2935;
+  border: 1px solid #10121d;
+}
+
+.rogue-pip.filled {
+  background: #55dcff;
+}
+
+.rogue-pip.next {
+  background: #fadc75;
 }
 
 .rogue-name {
   font-size: 14px;
   font-weight: 700;
   color: #fffdd7;
+  text-shadow: 2px 2px 0 #10121d;
   margin-bottom: 4px;
 }
 
 .rogue-desc {
   font-size: 11px;
-  color: #adb8ac;
+  color: #dee3cb;
   line-height: 1.45;
+  text-shadow: 1px 1px 0 #10121d;
 }
 
 .rogue-hint {
-  margin-top: 10px;
+  margin-top: 12px;
   font-size: 11px;
-  color: #73888d;
+  color: #adb8ac;
+  text-shadow: 1px 1px 0 #10121d;
 }
 
 #touch-ui.hidden {
@@ -425,7 +515,14 @@ kbd {
 .px-btn-laser.active {
   background: rgba(85, 220, 255, 0.85);
   color: #060915;
-  box-shadow: 0 0 14px rgba(85, 220, 255, 0.7);
+  box-shadow: 0 0 0 2px #fffdd7;
+}
+
+.px-btn-laser.depleted {
+  border-color: #ff6530;
+  color: #ff6530;
+  background: rgba(54, 13, 28, 0.72);
+  opacity: 0.8;
 }
 
 .px-btn-bomb {
@@ -456,10 +553,15 @@ kbd {
 }
 
 .manual-card {
-  width: min(280px, 92vw);
-  background: #0a1022;
-  border: 2px solid #55dcff;
-  box-shadow: 0 0 28px rgba(20, 100, 220, 0.45);
+  width: min(286px, 92vw);
+  background: #10162b;
+  border: 2px solid #10121d;
+  border-radius: 0;
+  box-shadow:
+    inset 2px 2px 0 #55dcff,
+    inset -2px -2px 0 #070b18,
+    0 0 0 2px #dee3cb,
+    4px 4px 0 #04060e;
   padding: 12px 14px;
 }
 

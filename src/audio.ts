@@ -81,10 +81,10 @@ export class ArcadeAudio {
     }
     if (!this.bgmEl && !this.useSynthBgm) {
       const emb = window.__EMBEDDED_ASSETS__;
-      const src = emb?.bgmMp3 ? dataUriToBlobUrl(emb.bgmMp3) : './assets/bgm.mp3?v=2.0';
+      const src = emb?.bgmMp3 ? dataUriToBlobUrl(emb.bgmMp3) : './assets/bgm.mp3?v=2.1';
       const audio = new Audio(src);
       audio.loop = true;
-      audio.preload = 'auto';
+      audio.preload = 'metadata';
       audio.volume = this.muted ? 0 : 0.42;
       audio.addEventListener('ended', () => {
         if (!this.muted) {
@@ -283,5 +283,11 @@ export class ArcadeAudio {
 
   public tick(): void {
     this.playTone(620, 480, 0.05, 'square', 0.05);
+  }
+
+  public laserReady(): void {
+    if (this.muted || !this.ctx) return;
+    this.playTone(660, 880, 0.08, 'square', 0.06);
+    setTimeout(() => this.playTone(990, 1320, 0.12, 'square', 0.055), 70);
   }
 }

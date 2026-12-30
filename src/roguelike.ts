@@ -32,7 +32,7 @@ export const PERK_DEFS: PerkDef[] = [
   { id: 'vulcan', name: '火神增幅', desc: '主炮弹幕等级 +1，伤害 +20%', rarity: 'common', maxStacks: 4, color: '#ff6530', icon: 'V', weight: 10 },
   { id: 'missile', name: '追踪蜂群', desc: '自动发射索敌导弹，每层 +1 枚', rarity: 'rare', maxStacks: 4, color: '#36c2c2', icon: 'M', weight: 9 },
   { id: 'drones', name: '双子僚机', desc: '部署 PMI / S/U 浮游僚机协同火力', rarity: 'epic', maxStacks: 3, color: '#55dcff', icon: 'D', weight: 7 },
-  { id: 'plasma', name: '高压镭射', desc: 'K 激光更宽、伤害 +30%，降速减半', rarity: 'rare', maxStacks: 4, color: '#1464dc', icon: 'K', weight: 8 },
+  { id: 'plasma', name: '高压镭射', desc: '激光更宽、伤害+30%、能耗降低且蓄力更快', rarity: 'rare', maxStacks: 4, color: '#1464dc', icon: 'K', weight: 8 },
   { id: 'reactor', name: '三叶草反应堆', desc: '擦弹/击杀自动充能炸弹，大招 +35%', rarity: 'epic', maxStacks: 3, color: '#83e4da', icon: 'R', weight: 7 },
   { id: 'shield', name: '量子护盾', desc: '抵挡 1 次致命伤害并自动再生', rarity: 'epic', maxStacks: 3, color: '#55dcff', icon: 'S', weight: 7 },
   { id: 'thruster', name: '极速推进', desc: '移速 +14%，擦弹范围与得分 +35%', rarity: 'common', maxStacks: 3, color: '#fadc75', icon: 'T', weight: 8 },

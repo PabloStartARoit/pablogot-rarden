@@ -718,12 +718,17 @@ def build_spritesheet():
         px_x, px_y, w, h = placements[key]
         atlas.paste(im, (px_x, px_y), im)
         meta[key] = {"x": px_x, "y": px_y, "w": w, "h": h}
-    atlas.save(OUT_DIR / "sprites.png", optimize=True)
+    atlas.save(OUT_DIR / "sprites.webp", "WEBP", lossless=True, quality=100, method=6)
+    old_png = OUT_DIR / "sprites.png"
+    if old_png.exists():
+        old_png.unlink()
     meta_json = json.dumps(meta, separators=(",", ":"))
-    (OUT_DIR / "sprites.json").write_text(meta_json, encoding="utf-8")
+    old_meta = OUT_DIR / "sprites.json"
+    if old_meta.exists():
+        old_meta.unlink()
     meta_ts = f"import type {{ SpriteRect }} from './assets';\n\nexport const SPRITES_META: Record<string, SpriteRect> = {meta_json};\n"
     (Path(__file__).resolve().parent.parent / "src" / "spritesMeta.ts").write_text(meta_ts, encoding="utf-8")
-    print(f"Exported sprites.png ({atlas_w}x{atlas_h}) with {len(meta)} frames")
+    print(f"Exported sprites.webp ({atlas_w}x{atlas_h}) with {len(meta)} frames")
 
 
 def make_noise(rng, rw, rh, h, w):
@@ -800,8 +805,11 @@ def build_stage1_map():
     stamp_brand_logo(full, su_logo, 248, 395, 64, draw_pad=True)
     stamp_brand_logo(full, pmi_logo, 138, 165, 84, draw_pad=True)
     stamp_brand_logo(full, su_logo, 231, 78, 84, draw_pad=False)
-    full.save(OUT_DIR / "stage1_bay04.png", optimize=True)
-    print("Exported stage1_bay04.png (400x2200)")
+    full.save(OUT_DIR / "stage1_bay04.webp", "WEBP", lossless=True, quality=100, method=6)
+    old_s1 = OUT_DIR / "stage1_bay04.png"
+    if old_s1.exists():
+        old_s1.unlink()
+    print("Exported stage1_bay04.webp (400x2200)")
 
 
 def build_stage2_map():
@@ -849,8 +857,11 @@ def build_stage2_map():
         for st in range(3):
             rect(50 + st * 12, by + 10, 6, 36, cream)
             rect(322 + st * 12, by + 10, 6, 36, cream)
-    im.save(OUT_DIR / "stage2_flir07.png", optimize=True)
-    print("Exported stage2_flir07.png (400x2400)")
+    im.save(OUT_DIR / "stage2_flir07.webp", "WEBP", lossless=True, quality=100, method=6)
+    old_s2 = OUT_DIR / "stage2_flir07.png"
+    if old_s2.exists():
+        old_s2.unlink()
+    print("Exported stage2_flir07.webp (400x2400)")
 
 
 def build_stage3_map():
@@ -899,8 +910,11 @@ def build_stage3_map():
         stamp_brand_logo(im, su_logo, 265, cy_d, 78, draw_pad=True)
     for st in range(3):
         rect(164 + st * 28, 720, 16, 120, teal[4])
-    im.save(OUT_DIR / "stage3_riot09.png", optimize=True)
-    print("Exported stage3_riot09.png (400x2600)")
+    im.save(OUT_DIR / "stage3_riot09.webp", "WEBP", lossless=True, quality=100, method=6)
+    old_s3 = OUT_DIR / "stage3_riot09.png"
+    if old_s3.exists():
+        old_s3.unlink()
+    print("Exported stage3_riot09.webp (400x2600)")
 
 
 def export_title_and_audio():
@@ -908,13 +922,16 @@ def export_title_and_audio():
     if cover_src.exists():
         atlas = Image.open(cover_src).convert("RGBA")
         title = atlas.crop((49, 47, 1510, 439)).resize((474, 127), Image.Resampling.LANCZOS)
-        title.save(OUT_DIR / "title_logo.png", optimize=True)
-        print("Exported title_logo.png")
+        title.save(OUT_DIR / "title_logo.webp", "WEBP", lossless=False, quality=88, method=6)
+        old_t = OUT_DIR / "title_logo.png"
+        if old_t.exists():
+            old_t.unlink()
+        print("Exported title_logo.webp")
 
     bg_src = REF_ROOT / "_ref/screen_cover_pablo_v1.png"
     if bg_src.exists():
         bg = Image.open(bg_src).convert("RGB").resize((854, 480), Image.Resampling.LANCZOS)
-        bg.save(OUT_DIR / "cover_bg.webp", quality=82)
+        bg.save(OUT_DIR / "cover_bg.webp", quality=72, method=6)
         print("Exported cover_bg.webp")
 
     bgm_src = REF_ROOT / "_ref/bgm_stripper_life.mp3"
@@ -923,10 +940,10 @@ def export_title_and_audio():
         ff = shutil.which("ffmpeg")
         if ff:
             subprocess.run(
-                [ff, "-y", "-v", "error", "-i", str(bgm_src), "-map", "0:a:0", "-c:a", "copy", str(bgm_dst)],
+                [ff, "-y", "-v", "error", "-i", str(bgm_src), "-map", "0:a:0", "-codec:a", "libmp3lame", "-ar", "44100", "-ac", "2", "-b:a", "96k", str(bgm_dst)],
                 check=True,
             )
-            print("Exported full original bgm.mp3 via ffmpeg")
+            print("Exported full original bgm.mp3 (96kbps) via ffmpeg")
         else:
             shutil.copyfile(bgm_src, bgm_dst)
             print("ffmpeg not found, copied bgm_stripper_life.mp3")
@@ -951,9 +968,9 @@ if __name__ == "__main__":
         cx += up.width + 24
     qa.save(qa_dir / "trefoil_qa.png")
 
-    m1 = Image.open(OUT_DIR / "stage1_bay04.png")
-    m2 = Image.open(OUT_DIR / "stage2_flir07.png")
-    m3 = Image.open(OUT_DIR / "stage3_riot09.png")
+    m1 = Image.open(OUT_DIR / "stage1_bay04.webp")
+    m2 = Image.open(OUT_DIR / "stage2_flir07.webp")
+    m3 = Image.open(OUT_DIR / "stage3_riot09.webp")
     mqa = Image.new("RGB", (640, 480), (16, 18, 29))
     mqa.paste(m1.crop((40, 1820, 360, 2060)), (0, 0))
     mqa.paste(m1.crop((40, 40, 360, 280)), (320, 0))
