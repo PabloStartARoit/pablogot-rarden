@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#060915" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+    <title>PABLOGOT RARDEN // V2.1 ROGUE</title>
+    <script type="module" crossorigin src="./assets/index-Bu6Haqgm.js"></script>
+    <link rel="stylesheet" crossorigin href="./assets/index-B-K9f_Ap.css">
+  </head>
+  <body>
+    <div id="app">
+      <div id="stage-wrap">
+        <canvas id="game-canvas"></canvas>
+      </div>
+
+      <button id="btn-manual" class="px-btn px-btn-manual" type="button">?</button>
+
+      <div id="crt-overlay" aria-hidden="true"></div>
+
+      <div id="touch-ui" class="hidden" aria-label="Touch Controls">
+        <div class="touch-top-bar">
+          <button id="btn-coin" class="px-btn px-btn-coin" type="button">II</button>
+          <button id="btn-pause" class="px-btn px-btn-pause" type="button">II</button>
+        </div>
+        <div class="touch-bottom-bar">
+          <button id="btn-laser" class="px-btn px-btn-laser" type="button" aria-label="镭射开关" title="镭射开关">
+            <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true">
+              <line x1="8" y1="3" x2="8" y2="21" />
+              <line x1="16" y1="3" x2="16" y2="21" />
+              <path d="M5 17l7-5 7 5" stroke-width="1.8" />
+            </svg>
+          </button>
+          <button id="btn-bomb" class="px-btn px-btn-bomb" type="button" aria-label="释放炸弹" title="释放炸弹">
+            <svg viewBox="2 0 282 198" width="24" height="17" fill="currentColor" aria-hidden="true">
+              <path d="M262.9,128.7c-1.8,3.5-4.9,8.2-7.7,11.1H30c-1.8-2.2-5.8-7.3-7.4-11.1H262.9z M246.1,151.2H39.3c3.3,4,6.8,7.5,10.6,10.1h184.6C239.2,158.7,243.4,155.2,246.1,151.2z M220.6,172h-56.8c-1.6,9-1.6,17.4-1.6,23.4C178.8,194.3,200.6,186.8,220.6,172z M284,55.3c-25.9,1.6-63.1,19-87.2,47.3c-4.4,5.1-8.4,10.1-11.5,15.5h83.1C279.8,95.7,285.6,73.4,284,55.3z M122.8,195.4c0.3-5.9,0.3-14.3-0.9-23.4H64.7C85.1,186.8,106.9,194.3,122.8,195.4z M142.7,197.2c6-6.2,12.2-14.6,17.7-25.2h-35.6C130.8,182.6,136.3,191,142.7,197.2z M100.3,118c-3.1-5.3-7.3-10.4-11.5-15.5C64.7,74.3,27.3,56.8,2,55.3c-1.8,18.1,3.9,40.4,15,62.7H100.3z M178.8,118c0.5-6.4,1.1-12.6,1.1-19.9c0-39.4-17.7-80-37.1-98.1c-19.6,18.1-36.9,58.7-36.9,98.1c0,7.3,0,13.5,1.1,19.9H178.8z"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div id="rogue-modal" class="hidden" role="dialog" aria-modal="true" aria-label="强化三选一">
+        <div class="rogue-wrap">
+          <div class="rogue-head">
+            <div class="rogue-sub">WAVE CLEAR // SELECT UPGRADE</div>
+            <div id="rogue-wave-label" class="rogue-title">肉鸽强化三选一</div>
+          </div>
+          <div id="rogue-cards" class="rogue-cards"></div>
+          <div class="rogue-hint">点击卡片 或 按 [1 / 2 / 3] 选择</div>
+        </div>
+      </div>
+
+      <div id="manual-modal" class="hidden" role="dialog" aria-modal="true" aria-label="按键说明">
+        <div class="manual-card">
+          <div class="manual-head">
+            <span class="manual-title">按键说明</span>
+            <button id="btn-manual-x" class="px-btn px-btn-close-sm" type="button">✕</button>
+          </div>
+          <div class="mini-keys">
+            <div class="mini-row"><kbd>WASD / ↑↓←→</kbd><span>移动（自动射击）</span></div>
+            <div class="mini-row"><kbd>K</kbd><span>激光（攻击蓄力）</span><kbd>L</kbd><span>炸弹</span></div>
+            <div class="mini-row"><kbd>手机触屏</kbd><span>拖动飞机，单击图标开镭射/放炸弹</span></div>
+          </div>
+          <div class="manual-footer">
+            <button id="btn-manual-close" class="px-btn px-btn-launch" type="button">知道了</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </body>
+</html>
