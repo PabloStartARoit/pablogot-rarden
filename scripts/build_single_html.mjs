@@ -42,7 +42,13 @@ const embeddedAssets = {
     : undefined,
 };
 
-let html = distIndex;
+let html = distIndex.replace(/\s+crossorigin/gi, '');
+if (fs.existsSync(path.join(assetsDir, 'pmi_logo.png'))) {
+  html = html.replace(/\.\/assets\/pmi_logo\.png/g, toDataUri(path.join(assetsDir, 'pmi_logo.png'), 'image/png'));
+}
+if (fs.existsSync(path.join(assetsDir, 'su_logo.png'))) {
+  html = html.replace(/\.\/assets\/su_logo\.png/g, toDataUri(path.join(assetsDir, 'su_logo.png'), 'image/png'));
+}
 html = html.replace(/<link[^>]+rel="stylesheet"[^>]*>/i, `<style>\n${cssContent}\n</style>`);
 html = html.replace(
   /<script[^>]+type="module"[^>]*><\/script>/i,

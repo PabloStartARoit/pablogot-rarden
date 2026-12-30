@@ -638,6 +638,15 @@ def build_spritesheet():
     frames.append(("trefoil_badge", trefoil_badge()))
     for f in range(4):
         frames.append((f"trefoil_crest_{f}", trefoil_crest(f)))
+
+    for tag, fname in [("logo_pmi", "PMI.png"), ("logo_su", "SU.png")]:
+        src_p = REF_ROOT / "05_edit/v07/media" / fname
+        if src_p.exists():
+            lim = Image.open(src_p).convert("RGBA")
+            lim_sm = lim.resize((46, 21), Image.Resampling.LANCZOS)
+            frames.append((tag, lim_sm))
+            lim_ui = lim.resize((132, 62), Image.Resampling.LANCZOS)
+            lim_ui.save(OUT_DIR / f"{tag.replace('logo_', '')}_logo.png", optimize=True)
     for sz in (8, 16, 22, 34, 48):
         for seed in (0, 1, 2):
             for f in range(18):
@@ -664,7 +673,10 @@ def build_spritesheet():
         atlas.paste(im, (px_x, px_y), im)
         meta[key] = {"x": px_x, "y": px_y, "w": w, "h": h}
     atlas.save(OUT_DIR / "sprites.png", optimize=True)
-    (OUT_DIR / "sprites.json").write_text(json.dumps(meta, separators=(",", ":")), encoding="utf-8")
+    meta_json = json.dumps(meta, separators=(",", ":"))
+    (OUT_DIR / "sprites.json").write_text(meta_json, encoding="utf-8")
+    meta_ts = f"import type {{ SpriteRect }} from './assets';\n\nexport const SPRITES_META: Record<string, SpriteRect> = {meta_json};\n"
+    (Path(__file__).resolve().parent.parent / "src" / "spritesMeta.ts").write_text(meta_ts, encoding="utf-8")
     print(f"Exported sprites.png ({atlas_w}x{atlas_h}) with {len(meta)} frames")
 
 
@@ -728,6 +740,8 @@ def build_stage1_map():
         rect(206 + st * 18, 25, 10, 22, high)
     for px_c, py_c in [(105, 1520), (305, 1830)]:
         stamp_map_trefoil(full, px_c, py_c, 34, 24, silver, ink)
+    type5(212, 82, "PMI", high, ink, 1, "c")
+    type5(250, 82, "S/U", high, ink, 1, "c")
     full.save(OUT_DIR / "stage1_bay04.png", optimize=True)
     print("Exported stage1_bay04.png (400x2200)")
 
@@ -770,6 +784,8 @@ def build_stage2_map():
         px(u(0, rw), u(0, rh), canyon[u(0, 5)])
     for by in range(180, 2200, 680):
         stamp_map_trefoil(im, 200, by + 28, 46, 32, high, ink)
+        type5(105, by + 24, "PMI", silver, ink, 1, "c")
+        type5(295, by + 24, "S/U", silver, ink, 1, "c")
         for st in range(3):
             rect(50 + st * 12, by + 10, 6, 36, cream)
             rect(322 + st * 12, by + 10, 6, 36, cream)
@@ -814,6 +830,8 @@ def build_stage3_map():
     type5(200, 360, "RIOT IV", teal[4], ink, 3, "c")
     type5(200, 620, "09", ochre[5], ink, 4, "c")
     stamp_map_trefoil(im, 200, 490, 92, 65, teal[5], ink)
+    type5(112, 486, "PMI", cream, ink, 2, "c")
+    type5(288, 486, "S/U", cream, ink, 2, "c")
     for st in range(3):
         rect(164 + st * 28, 720, 16, 120, teal[4])
     im.save(OUT_DIR / "stage3_riot09.png", optimize=True)

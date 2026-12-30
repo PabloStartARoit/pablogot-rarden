@@ -40,14 +40,21 @@ async function bootstrap(): Promise<void> {
   let acc = 0;
 
   const frame = (now: number) => {
-    const dt = Math.min(100, now - lastTime);
+    requestAnimationFrame(frame);
+    const dt = Math.min(100, Math.max(0, now - lastTime));
     lastTime = now;
     acc += dt;
-    while (acc >= STEP_MS) {
-      game.step();
+    let steps = 0;
+    while (acc >= STEP_MS && steps < 4) {
+      try {
+        game.step();
+      } catch (err) {
+        console.error('Game step error:', err);
+      }
       acc -= STEP_MS;
+      steps += 1;
     }
-    requestAnimationFrame(frame);
+    if (acc > STEP_MS * 4) acc = 0;
   };
 
   requestAnimationFrame(frame);

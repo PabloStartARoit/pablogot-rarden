@@ -72,10 +72,16 @@ export class InputController {
       this.keys.delete(e.code);
     });
 
-    window.addEventListener('blur', () => {
+    const clearAllInputs = () => {
       this.keys.clear();
       this.touchLaser = false;
       this.activePointerId = null;
+      document.getElementById('btn-laser')?.classList.remove('active');
+    };
+
+    window.addEventListener('blur', clearAllInputs);
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) clearAllInputs();
     });
 
     this.canvas.addEventListener('pointerdown', (e) => {
@@ -83,7 +89,7 @@ export class InputController {
       if (e.pointerType === 'touch') {
         this.isTouchDevice = true;
       }
-      if (this.activePointerId === null) {
+      if (e.isPrimary || this.activePointerId === null) {
         this.activePointerId = e.pointerId;
         this.lastPointerX = e.clientX;
         this.lastPointerY = e.clientY;
@@ -122,8 +128,8 @@ export class InputController {
       this.activePointerId = null;
     };
 
-    window.addEventListener('pointerup', releasePointer);
-    window.addEventListener('pointercancel', releasePointer);
+    window.addEventListener('pointerup', releasePointer, { capture: true });
+    window.addEventListener('pointercancel', releasePointer, { capture: true });
 
     const btnLaser = document.getElementById('btn-laser');
     const btnBomb = document.getElementById('btn-bomb');
@@ -136,6 +142,11 @@ export class InputController {
         this.onFirstGesture();
         this.touchLaser = true;
         btnLaser.classList.add('active');
+        try {
+          btnLaser.setPointerCapture(e.pointerId);
+        } catch {
+          // ignore
+        }
       });
       const upLaser = (e: PointerEvent) => {
         e.stopPropagation();
@@ -144,6 +155,7 @@ export class InputController {
       };
       btnLaser.addEventListener('pointerup', upLaser);
       btnLaser.addEventListener('pointercancel', upLaser);
+      btnLaser.addEventListener('lostpointercapture', upLaser);
     }
     if (btnBomb) {
       btnBomb.addEventListener('pointerdown', (e) => {
@@ -184,8 +196,13 @@ export class InputController {
     let gpLaser = false;
     let gpBomb = false;
     let gpStart = false;
-    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-    const pad = pads[0];
+    let pad: Gamepad | null = null;
+    try {
+      const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+      pad = pads[0] ?? null;
+    } catch {
+      pad = null;
+    }
     if (pad) {
       const ax = pad.axes[0] ?? 0;
       const ay = pad.axes[1] ?? 0;

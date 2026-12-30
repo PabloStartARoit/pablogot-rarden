@@ -33,6 +33,7 @@ export class ArcadeAudio {
   private lastShotTime = 0;
   private lastLaserTime = 0;
   private lastDropState = false;
+  private activeVoices = 0;
 
   constructor(muted: boolean) {
     this.muted = muted;
@@ -122,7 +123,8 @@ export class ArcadeAudio {
   }
 
   private playTone(freqStart: number, freqEnd: number, duration: number, type: OscillatorType, gainVal: number): void {
-    if (this.muted || !this.ctx) return;
+    if (this.muted || !this.ctx || this.activeVoices >= 16) return;
+    this.activeVoices += 1;
     const now = this.ctx.currentTime;
     const osc = this.ctx.createOscillator();
     const gain = this.ctx.createGain();
@@ -133,12 +135,22 @@ export class ArcadeAudio {
     gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
     osc.connect(gain);
     gain.connect(this.ctx.destination);
+    osc.onended = () => {
+      this.activeVoices = Math.max(0, this.activeVoices - 1);
+      try {
+        osc.disconnect();
+        gain.disconnect();
+      } catch {
+        // ignore
+      }
+    };
     osc.start(now);
     osc.stop(now + duration);
   }
 
   private playNoise(duration: number, filterFreqStart: number, filterFreqEnd: number, gainVal: number): void {
-    if (this.muted || !this.ctx || !this.noiseBuf) return;
+    if (this.muted || !this.ctx || !this.noiseBuf || this.activeVoices >= 16) return;
+    this.activeVoices += 1;
     const now = this.ctx.currentTime;
     const src = this.ctx.createBufferSource();
     src.buffer = this.noiseBuf;
@@ -152,6 +164,16 @@ export class ArcadeAudio {
     src.connect(filter);
     filter.connect(gain);
     gain.connect(this.ctx.destination);
+    src.onended = () => {
+      this.activeVoices = Math.max(0, this.activeVoices - 1);
+      try {
+        src.disconnect();
+        filter.disconnect();
+        gain.disconnect();
+      } catch {
+        // ignore
+      }
+    };
     src.start(now);
     src.stop(now + duration);
   }

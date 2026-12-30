@@ -1,3 +1,5 @@
+import { SPRITES_META } from './spritesMeta';
+
 export interface SpriteRect {
   x: number;
   y: number;
@@ -69,11 +71,7 @@ export async function loadAllAssets(onProgress: (p: number) => void): Promise<Ga
   const emb = window.__EMBEDDED_ASSETS__;
   const [spritesImg, spritesJson, map1, map2, map3, titleLogo, coverBg] = await Promise.all([
     step(loadImage(emb ? emb.spritesPng : './assets/sprites.png')),
-    step(
-      emb
-        ? Promise.resolve(emb.spritesJson)
-        : fetch('./assets/sprites.json').then((r) => r.json() as Promise<Record<string, SpriteRect>>)
-    ),
+    step(Promise.resolve(emb ? emb.spritesJson : SPRITES_META)),
     step(loadImage(emb ? emb.stage1 : './assets/stage1_bay04.png')),
     step(loadImage(emb ? emb.stage2 : './assets/stage2_flir07.png')),
     step(loadImage(emb ? emb.stage3 : './assets/stage3_riot09.png')),

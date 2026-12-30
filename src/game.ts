@@ -53,6 +53,7 @@ interface Enemy {
   hitFlash: number;
   fireCd: number;
   phase: number;
+  dead: boolean;
 }
 
 interface Explosion {
@@ -297,6 +298,14 @@ export class ArcadeGame {
     }
 
     if (this.manualOpen) {
+      if (this.phase === 'TITLE') this.renderTitle();
+      else if (this.phase === 'HI_SCORES') this.renderHiScores();
+      else if (this.phase === 'STAGE_CLEAR') this.renderStageClear();
+      else if (this.phase === 'VICTORY') this.renderVictory();
+      else this.renderPlaying();
+      this.ctx.imageSmoothingEnabled = false;
+      this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+      this.ctx.drawImage(this.bufCanvas, 0, 0, this.canvas.width, this.canvas.height);
       return;
     }
 
@@ -485,6 +494,8 @@ export class ArcadeGame {
       scale: 1,
     });
     this.drawSprite('trefoil_badge', w / 2 - 46, Math.round(h * 0.43), false);
+    this.drawSprite('logo_pmi', 34, h - 46, false);
+    this.drawSprite('logo_su', w - 34, h - 46, false);
     this.drawThreeStripesMeter(w / 2 + 72, Math.round(h * 0.36) + 6, beat);
 
     // Animated falcon preview
@@ -718,8 +729,8 @@ export class ArcadeGame {
     const beamX1 = this.px - 4;
     const beamX2 = this.px + 4;
     const dmg = this.pPower >= 3 ? 2 : 1;
-    for (const e of this.enemies) {
-      if (e.y < 0 || e.y > this.py - 8) continue;
+    for (const e of [...this.enemies]) {
+      if (e.dead || e.y < 0 || e.y > this.py - 8) continue;
       const hitW = e.kind === 'boss' ? 48 : e.kind === 'gunship' ? 22 : 14;
       if (Math.abs(e.x - beamX1) < hitW || Math.abs(e.x - beamX2) < hitW) {
         this.damageEnemy(e, dmg, e.x, e.y + 8);
@@ -801,6 +812,7 @@ export class ArcadeGame {
         hitFlash: 0,
         fireCd: 70,
         phase: 0,
+        dead: false,
       };
       this.enemies.push(boss);
       this.activeBoss = boss;
@@ -828,6 +840,7 @@ export class ArcadeGame {
       hitFlash: 0,
       fireCd: 40 + (idx % 4) * 18,
       phase: 0,
+      dead: false,
     };
     this.enemies.push(enemy);
   }
@@ -860,7 +873,8 @@ export class ArcadeGame {
         continue;
       }
 
-      for (const e of this.enemies) {
+      for (const e of [...this.enemies]) {
+        if (e.dead) continue;
         const hw = e.kind === 'boss' ? 48 : e.kind === 'gunship' ? 22 : 13;
         const hh = e.kind === 'boss' ? 26 : e.kind === 'gunship' ? 16 : 11;
         if (Math.abs(b.x - e.x) < hw && Math.abs(b.y - e.y) < hh) {
@@ -873,6 +887,7 @@ export class ArcadeGame {
   }
 
   private damageEnemy(e: Enemy, dmg: number, hitX: number, hitY: number): void {
+    if (e.dead) return;
     e.hp -= dmg;
     e.hitFlash = 4;
     if (e.kind === 'boss' && Math.random() < 0.35) {
@@ -884,12 +899,16 @@ export class ArcadeGame {
     }
 
     // Destroyed!
+    e.dead = true;
     const idx = this.enemies.indexOf(e);
     if (idx !== -1) this.enemies.splice(idx, 1);
 
     if (e.kind === 'boss') {
       this.activeBoss = null;
+      this.pInvuln = Math.max(this.pInvuln, 160);
       this.eBullets = [];
+      this.enemies = [];
+      this.scheduledSpawns = [];
       this.shakeTick = 32;
       this.screenFlash = 8;
       this.audio.bomb();
@@ -1182,9 +1201,11 @@ export class ArcadeGame {
     const stage = this.currentStage;
     const mapImg = this.assets.stageMaps[stage.mapIndex];
 
-    // Background map slice
-    const srcX = Math.round(40 + 14 * Math.sin(this.stageTick * 0.013));
-    const srcY = Math.round(this.mapScrollY);
+    // Background map slice (clamped safely for all aspect modes)
+    const maxSrcX = Math.max(0, mapImg.width - w);
+    const maxSrcY = Math.max(0, mapImg.height - h);
+    const srcX = Math.max(0, Math.min(maxSrcX, Math.round(40 + 14 * Math.sin(this.stageTick * 0.013))));
+    const srcY = Math.max(0, Math.min(maxSrcY, Math.round(this.mapScrollY)));
     ctx.drawImage(mapImg, srcX, srcY, w, h, 0, 0, w, h);
 
     // Animated sea sparkle pixels on ocean stages
@@ -1576,6 +1597,8 @@ export class ArcadeGame {
 
     drawType5(ctx, w / 2, Math.round(h * 0.72), 'MISSION COMPLETE', PAL.red[4], { anchor: 'c', spacing: 2 });
     this.drawSprite('trefoil_badge', w / 2, Math.round(h * 0.82), false);
+    this.drawSprite('logo_pmi', 38, h - 42, false);
+    this.drawSprite('logo_su', w - 38, h - 42, false);
     drawType5(ctx, w / 2, h - 18, 'RIOT IV // ARC-X01', PAL.silver, { anchor: 'c' });
   }
 
@@ -1593,17 +1616,15 @@ export class ArcadeGame {
       }
     }
     if (inp.confirmPressed || inp.coinPressed || inp.pointerTap) {
-      if (this.credits > 0 || inp.coinPressed) {
-        if (this.credits > 0) this.credits -= 1;
-        this.audio.coin();
-        this.pLives = 3;
-        this.pBombs = 3;
-        this.pInvuln = 120;
-        this.px = Math.round(this.logicalW / 2);
-        this.py = this.logicalH - 42;
-        this.phase = 'PLAYING';
-        this.updateTouchUiVisibility();
-      }
+      if (this.credits > 0) this.credits -= 1;
+      this.audio.coin();
+      this.pLives = 3;
+      this.pBombs = 3;
+      this.pInvuln = 120;
+      this.px = Math.round(this.logicalW / 2);
+      this.py = this.logicalH - 42;
+      this.phase = 'PLAYING';
+      this.updateTouchUiVisibility();
     }
   }
 
@@ -1710,6 +1731,8 @@ export class ArcadeGame {
     });
     const flame = (this.victoryTick >> 2) % 4;
     this.drawSprite(`falcon_0_${flame}`, w / 2, Math.round(h * 0.62), false);
+    this.drawSprite('logo_pmi', 38, h - 46, false);
+    this.drawSprite('logo_su', w - 38, h - 46, false);
     drawType5(ctx, w / 2, h - 28, 'PRESS FIRE OR TAP TO CONTINUE', PAL.cream, { anchor: 'c' });
   }
 }

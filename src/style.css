@@ -104,6 +104,24 @@ body {
   font-weight: 700;
 }
 
+.brand-pill {
+  height: 18px;
+  width: auto;
+  display: inline-block;
+  vertical-align: middle;
+}
+
+.manual-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: #55dcff;
+  letter-spacing: 1px;
+  margin-bottom: 4px;
+}
+
 .ml-title {
   color: #fadc75;
   font-weight: 700;
