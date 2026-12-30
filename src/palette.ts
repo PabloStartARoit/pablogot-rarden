@@ -1,0 +1,18 @@
+export const PAL = {
+  ink: '#10121d',
+  blue: '#1e2935',
+  iron: '#3f5163',
+  gray: '#73888d',
+  silver: '#adb8ac',
+  high: '#dee3cb',
+  cream: '#fffdd7',
+  red: ['#360d1c', '#680f25', '#a21e25', '#e82b19', '#ff6530', '#ffa050', '#fff19c'] as const,
+  teal: ['#10202d', '#0c3948', '#10536a', '#048895', '#36c2c2', '#83e4da', '#d6ffeb'] as const,
+  slate: ['#111421', '#282435', '#413b4b', '#686172', '#98919a', '#cbbfb0', '#f8eec7'] as const,
+  ochre: ['#381924', '#6c3e2b', '#996033', '#bd8b42', '#ebb24e', '#fadc75', '#ffffac'] as const,
+  olive: ['#1d241f', '#2f382c', '#454d35', '#6e7345', '#9e9858', '#c7bf75', '#efe0a0'] as const,
+  deep: ['#030914', '#0c1732', '#25395a', '#395880', '#6386a1', '#95b7c7', '#d8eff2'] as const,
+  sea: ['#103448', '#15516a', '#19687b', '#237c87', '#509a98', '#92c8bb', '#d8e3b9'] as const,
+  redTitle: ['#fffdd7', '#ffa050', '#ff6530', '#ff6530', '#e82b19', '#e82b19', '#a21e25'] as const,
+  goldTitle: ['#ffffac', '#fadc75', '#ebb24e', '#ebb24e', '#bd8b42', '#996033', '#6c3e2b'] as const,
+};

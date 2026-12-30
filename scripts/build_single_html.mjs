@@ -1,0 +1,61 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const rootDir = path.resolve(__dirname, '..');
+const distDir = path.join(rootDir, 'dist');
+const assetsDir = path.join(rootDir, 'public', 'assets');
+
+function toDataUri(filePath, mime) {
+  const buf = fs.readFileSync(filePath);
+  return `data:${mime};base64,${buf.toString('base64')}`;
+}
+
+const distIndex = fs.readFileSync(path.join(distDir, 'index.html'), 'utf-8');
+const distAssetsDir = path.join(distDir, 'assets');
+const assetFiles = fs.readdirSync(distAssetsDir);
+const cssFile = assetFiles.find((f) => f.endsWith('.css'));
+const jsFile = assetFiles.find((f) => f.endsWith('.js'));
+
+if (!cssFile || !jsFile) {
+  throw new Error('Could not find compiled CSS or JS bundle in dist/assets');
+}
+
+const cssContent = fs.readFileSync(path.join(distAssetsDir, cssFile), 'utf-8');
+const jsContent = fs.readFileSync(path.join(distAssetsDir, jsFile), 'utf-8').replace(/<\/script>/gi, '<\\/script>');
+
+const embeddedAssets = {
+  spritesPng: toDataUri(path.join(assetsDir, 'sprites.png'), 'image/png'),
+  spritesJson: JSON.parse(fs.readFileSync(path.join(assetsDir, 'sprites.json'), 'utf-8')),
+  stage1: toDataUri(path.join(assetsDir, 'stage1_bay04.png'), 'image/png'),
+  stage2: toDataUri(path.join(assetsDir, 'stage2_flir07.png'), 'image/png'),
+  stage3: toDataUri(path.join(assetsDir, 'stage3_riot09.png'), 'image/png'),
+  titleLogo: fs.existsSync(path.join(assetsDir, 'title_logo.png'))
+    ? toDataUri(path.join(assetsDir, 'title_logo.png'), 'image/png')
+    : undefined,
+  coverBg: fs.existsSync(path.join(assetsDir, 'cover_bg.webp'))
+    ? toDataUri(path.join(assetsDir, 'cover_bg.webp'), 'image/webp')
+    : undefined,
+  bgmMp3: fs.existsSync(path.join(assetsDir, 'bgm.mp3'))
+    ? toDataUri(path.join(assetsDir, 'bgm.mp3'), 'audio/mpeg')
+    : undefined,
+};
+
+let html = distIndex;
+html = html.replace(/<link[^>]+rel="stylesheet"[^>]*>/i, `<style>\n${cssContent}\n</style>`);
+html = html.replace(
+  /<script[^>]+type="module"[^>]*><\/script>/i,
+  `<script>window.__EMBEDDED_ASSETS__=${JSON.stringify(embeddedAssets)};</script>\n<script type="module">\n${jsContent}\n</script>`
+);
+
+const outPaths = [
+  path.join(rootDir, 'PABLOGOT_RARDEN.html'),
+  path.join(rootDir, '..', 'PABLOGOT_RARDEN.html'),
+];
+
+for (const outPath of outPaths) {
+  fs.writeFileSync(outPath, html, 'utf-8');
+  const sizeMb = (fs.statSync(outPath).size / (1024 * 1024)).toFixed(2);
+  console.log(`Written ${outPath} (${sizeMb} MB)`);
+}
