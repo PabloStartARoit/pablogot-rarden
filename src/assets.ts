@@ -69,7 +69,7 @@ export async function loadAllAssets(onProgress: (p: number) => void): Promise<Ga
     });
 
   const emb = window.__EMBEDDED_ASSETS__;
-  const v = '?v=1.5';
+  const v = '?v=2.0';
   const [spritesImg, spritesJson, map1, map2, map3, titleLogo, coverBg] = await Promise.all([
     step(loadImage(emb ? emb.spritesPng : `./assets/sprites.png${v}`)),
     step(Promise.resolve(emb ? emb.spritesJson : SPRITES_META)),

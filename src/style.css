@@ -260,6 +260,131 @@ kbd {
   z-index: 10;
 }
 
+#btn-coin {
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* Roguelike 3-Card Draft Modal */
+#rogue-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 35;
+  background: rgba(4, 8, 22, 0.84);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 14px;
+}
+
+#rogue-modal.hidden {
+  display: none;
+}
+
+.rogue-wrap {
+  width: min(560px, 100%);
+  text-align: center;
+}
+
+.rogue-head {
+  margin-bottom: 12px;
+}
+
+.rogue-sub {
+  font-size: 11px;
+  color: #55dcff;
+  letter-spacing: 1.5px;
+  margin-bottom: 3px;
+}
+
+.rogue-title {
+  font-size: 18px;
+  font-weight: 700;
+  color: #fadc75;
+}
+
+.rogue-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (max-width: 520px) {
+  .rogue-cards {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+}
+
+.rogue-card {
+  pointer-events: auto;
+  cursor: pointer;
+  background: linear-gradient(180deg, #101b38 0%, #090f22 100%);
+  border: 2px solid #395880;
+  padding: 12px 10px;
+  text-align: left;
+  color: #fffdd7;
+  font-family: inherit;
+  box-shadow: 0 4px 0 #040711;
+  transition: transform 0.1s ease, border-color 0.1s ease;
+}
+
+.rogue-card:hover,
+.rogue-card.selected {
+  transform: translateY(-2px);
+  border-color: #fadc75;
+  box-shadow: 0 0 18px rgba(250, 220, 117, 0.35);
+}
+
+.rogue-card-rare { border-color: #36c2c2; }
+.rogue-card-epic { border-color: #55dcff; }
+.rogue-card-legendary { border-color: #fff19c; background: linear-gradient(180deg, #2d210f 0%, #0e0b16 100%); }
+
+.rogue-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.rogue-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  font-size: 13px;
+  font-weight: 700;
+  background: #1464dc;
+  color: #fffdd7;
+  border: 1px solid #fffdd7;
+}
+
+.rogue-lvl {
+  font-size: 10px;
+  color: #55dcff;
+  font-weight: 700;
+}
+
+.rogue-name {
+  font-size: 14px;
+  font-weight: 700;
+  color: #fffdd7;
+  margin-bottom: 4px;
+}
+
+.rogue-desc {
+  font-size: 11px;
+  color: #adb8ac;
+  line-height: 1.45;
+}
+
+.rogue-hint {
+  margin-top: 10px;
+  font-size: 11px;
+  color: #73888d;
+}
+
 #touch-ui.hidden {
   display: none;
 }

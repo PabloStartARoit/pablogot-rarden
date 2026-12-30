@@ -3,26 +3,36 @@ import { ArcadeAudio, BeatInfo } from './audio';
 import { InputController, InputState } from './input';
 import { PAL } from './palette';
 import { drawType5 } from './pixelFont';
-import { BossVariant, EnemyKind, PickupKind, STAGES, StageConfig, WaveEvent } from './stages';
+import {
+  EndlessWaveSpec,
+  PerkDef,
+  PerkStacks,
+  generateEndlessWave,
+  getPerkStack,
+  getTotalPerkCount,
+  rollPerkChoices,
+} from './roguelike';
+import { BossVariant, EnemyKind, PickupKind, WaveEvent } from './stages';
 import {
   AspectMode,
-  DifficultyMode,
+  CareerStats,
   GameSettings,
   HighScoreEntry,
   getTopScore,
+  loadCareerStats,
   loadHighScores,
-  saveHighScore,
+  recordRunStats,
   saveSettings,
 } from './storage';
 
-type GamePhase = 'TITLE' | 'HI_SCORES' | 'PLAYING' | 'PAUSED' | 'STAGE_CLEAR' | 'CONTINUE' | 'NAME_ENTRY' | 'VICTORY';
+type GamePhase = 'TITLE' | 'HI_SCORES' | 'PLAYING' | 'PERK_DRAFT' | 'PAUSED' | 'RUN_OVER';
 
 interface PlayerBullet {
   x: number;
   y: number;
   vx: number;
   vy: number;
-  kind: 'main' | 'spread' | 'missile';
+  kind: 'main' | 'spread' | 'missile' | 'drone' | 'shrapnel';
   dmg: number;
 }
 
@@ -32,6 +42,7 @@ interface EnemyBullet {
   vx: number;
   vy: number;
   kind: number;
+  grazed: boolean;
 }
 
 interface Enemy {
@@ -85,7 +96,7 @@ interface FloatingText {
 
 interface Crater {
   x: number;
-  mapY: number;
+  worldY: number;
 }
 
 interface BombRing {
@@ -114,26 +125,51 @@ export class ArcadeGame {
   private titleMenuIdx = 0;
   private pauseMenuIdx = 0;
 
-  private credits = 3;
-  private score = 0;
+  // Persistent Records
   private topScore = getTopScore();
   private highScores: HighScoreEntry[] = loadHighScores();
-  private stageIdx = 0;
-  private stageTick = 0;
-  private mapScrollY = 0;
+  private career: CareerStats = loadCareerStats();
+
+  // Endless Run State
+  private score = 0;
+  private waveNum = 1;
+  private wave: EndlessWaveSpec = generateEndlessWave(1, 'normal');
+  private waveTick = 0;
+  private waveSpawnComplete = false;
+  private waveClearDelay = 0;
   private nextWaveIdx = 0;
   private scheduledSpawns: Array<{ atTick: number; fn: () => void }> = [];
+  private scrollDist = 0;
+  private runKills = 0;
+  private runGraze = 0;
+  private comboCount = 0;
+  private comboTimer = 0;
+  private maxCombo = 1;
+  private isNewScoreRecord = false;
+  private isNewWaveRecord = false;
+  private runSaved = false;
+
+  // Roguelike Perks
+  private perks: PerkStacks = {};
+  private draftChoices: PerkDef[] = [];
+  private draftCursor = 0;
+  private shieldReady = false;
+  private shieldCooldown = 0;
+  private reactorCharge = 0;
+  private phoenixUsed = false;
 
   // Player state
   private px = 160;
   private py = 190;
   private pBank: -1 | 0 | 1 = 0;
   private pLives = 3;
+  private pMaxLives = 5;
   private pBombs = 3;
   private pPower = 1;
   private pInvuln = 0;
   private pFireCd = 0;
   private pMissileCd = 0;
+  private pDroneCd = 0;
   private pLaserActive = false;
   private overdriveTick = 0;
   private trefoilStrikeTick = 0;
@@ -154,13 +190,9 @@ export class ArcadeGame {
   private screenFlash = 0;
   private shakeTick = 0;
 
-  // Transition timers
-  private stageClearTick = 0;
-  private continueTimer = 9;
-  private continueTick = 0;
-  private initials = [15, 0, 1]; // P A B
+  // Run Over / Initials
+  private initials = [15, 0, 1];
   private initialCursor = 0;
-  private victoryTick = 0;
 
   constructor(
     canvas: HTMLCanvasElement,
@@ -182,10 +214,16 @@ export class ArcadeGame {
       () => this.audio.unlock()
     );
 
+    this.syncInitialsFromCareer();
     this.applyViewport();
     this.applyCrtOverlay();
     this.bindManualModal();
     window.addEventListener('resize', () => this.applyViewport());
+  }
+
+  private syncInitialsFromCareer(): void {
+    const cs = (this.career.lastCallsign || 'PAB').toUpperCase().padEnd(3, 'A');
+    this.initials = [0, 1, 2].map((i) => Math.max(0, LETTERS.indexOf(cs[i])));
   }
 
   private bindManualModal(): void {
@@ -209,16 +247,19 @@ export class ArcadeGame {
       this.audio.tick();
     });
     modal?.addEventListener('click', (e) => {
-      if (e.target === modal) {
-        this.setManualOpen(false);
-      }
+      if (e.target === modal) this.setManualOpen(false);
+    });
+    window.addEventListener('keydown', (e) => {
+      if (this.phase !== 'PERK_DRAFT') return;
+      if (e.code === 'Digit1') this.applyPerkChoice(0);
+      else if (e.code === 'Digit2') this.applyPerkChoice(1);
+      else if (e.code === 'Digit3') this.applyPerkChoice(2);
     });
   }
 
   private setManualOpen(open: boolean): void {
     this.manualOpen = open;
-    const modal = document.getElementById('manual-modal');
-    if (modal) modal.classList.toggle('hidden', !open);
+    document.getElementById('manual-modal')?.classList.toggle('hidden', !open);
   }
 
   public applyViewport(): void {
@@ -251,18 +292,11 @@ export class ArcadeGame {
     this.canvas.style.height = `${displayH}px`;
     this.ctx.imageSmoothingEnabled = false;
 
-    const touchUi = document.getElementById('touch-ui');
-    if (touchUi) {
-      const showTouch =
-        this.phase === 'PLAYING' &&
-        (this.input.isTouchActive() || window.matchMedia('(pointer: coarse)').matches);
-      touchUi.classList.toggle('hidden', !showTouch);
-    }
+    this.updateTouchUiVisibility();
   }
 
   private applyCrtOverlay(): void {
-    const el = document.getElementById('crt-overlay');
-    if (el) el.classList.toggle('off', !this.settings.crt);
+    document.getElementById('crt-overlay')?.classList.toggle('off', !this.settings.crt);
   }
 
   private updateTouchUiVisibility(): void {
@@ -274,14 +308,19 @@ export class ArcadeGame {
     touchUi.classList.toggle('hidden', !show);
   }
 
+  private getMaxComboBonus(): number {
+    return 3.0 + getPerkStack(this.perks, 'bounty') * 2.5;
+  }
+
+  private getScoreMultiplier(): number {
+    const bountyMul = 1 + getPerkStack(this.perks, 'bounty') * 0.25;
+    const comboBonus = Math.min(this.getMaxComboBonus(), this.comboCount * 0.1);
+    return (1 + comboBonus) * bountyMul;
+  }
+
   public step(): void {
     this.tickCount += 1;
     const inp = this.input.poll(this.settings.autoFire);
-
-    if (inp.coinPressed) {
-      this.credits = Math.min(99, this.credits + 1);
-      this.audio.coin();
-    }
 
     if (inp.helpPressed) {
       this.setManualOpen(!this.manualOpen);
@@ -295,12 +334,9 @@ export class ArcadeGame {
     if (this.manualOpen) {
       if (this.phase === 'TITLE') this.renderTitle();
       else if (this.phase === 'HI_SCORES') this.renderHiScores();
-      else if (this.phase === 'STAGE_CLEAR') this.renderStageClear();
-      else if (this.phase === 'VICTORY') this.renderVictory();
+      else if (this.phase === 'RUN_OVER') this.renderRunOver();
       else this.renderPlaying();
-      this.ctx.imageSmoothingEnabled = false;
-      this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
-      this.ctx.drawImage(this.bufCanvas, 0, 0, this.canvas.width, this.canvas.height);
+      this.blitBuffer(0, 0);
       return;
     }
 
@@ -317,35 +353,30 @@ export class ArcadeGame {
         this.updatePlaying(inp);
         this.renderPlaying();
         break;
+      case 'PERK_DRAFT':
+        this.updatePerkDraft(inp);
+        this.renderPlaying();
+        break;
       case 'PAUSED':
         this.updatePaused(inp);
         this.renderPlaying();
         this.renderPauseOverlay();
         break;
-      case 'STAGE_CLEAR':
-        this.updateStageClear(inp);
-        this.renderStageClear();
-        break;
-      case 'CONTINUE':
-        this.updateContinue(inp);
-        this.renderPlaying();
-        this.renderContinueOverlay();
-        break;
-      case 'NAME_ENTRY':
-        this.updateNameEntry(inp);
-        this.renderNameEntry();
-        break;
-      case 'VICTORY':
-        this.updateVictory(inp);
-        this.renderVictory();
+      case 'RUN_OVER':
+        this.updateRunOver(inp);
+        this.renderRunOver();
         break;
     }
 
-    this.ctx.imageSmoothingEnabled = false;
-    this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     const sx = this.shakeTick > 0 ? Math.round((Math.random() - 0.5) * 4) : 0;
     const sy = this.shakeTick > 0 ? Math.round((Math.random() - 0.5) * 4) : 0;
     if (this.shakeTick > 0) this.shakeTick -= 1;
+    this.blitBuffer(sx, sy);
+  }
+
+  private blitBuffer(sx: number, sy: number): void {
+    this.ctx.imageSmoothingEnabled = false;
+    this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
     this.ctx.drawImage(this.bufCanvas, sx, sy, this.canvas.width, this.canvas.height);
   }
 
@@ -363,15 +394,12 @@ export class ArcadeGame {
 
     const cycleAspect = () => {
       const order: AspectMode[] = ['auto', '4:3', 'vertical'];
-      const next = order[(order.indexOf(this.settings.aspect) + 1) % order.length];
-      this.settings.aspect = next;
+      this.settings.aspect = order[(order.indexOf(this.settings.aspect) + 1) % order.length];
       saveSettings(this.settings);
       this.applyViewport();
     };
-
     const toggleDiff = () => {
-      const next: DifficultyMode = this.settings.difficulty === 'normal' ? 'ace' : 'normal';
-      this.settings.difficulty = next;
+      this.settings.difficulty = this.settings.difficulty === 'normal' ? 'ace' : 'normal';
       saveSettings(this.settings);
     };
 
@@ -395,22 +423,18 @@ export class ArcadeGame {
     }
 
     if (inp.pointerTap) {
-      const tapY = inp.pointerTap.y;
       const menuStart = Math.round(this.logicalH * 0.49);
-      const rowH = 13;
-      const idx = Math.floor((tapY - menuStart + 4) / rowH);
-      if (idx >= 0 && idx < MENU_COUNT) {
-        this.titleMenuIdx = idx;
-      } else {
-        this.startNewCampaign();
+      const idx = Math.floor((inp.pointerTap.y - menuStart + 4) / 13);
+      if (idx >= 0 && idx < MENU_COUNT) this.titleMenuIdx = idx;
+      else {
+        this.startNewRun();
         return;
       }
     }
 
     if (inp.confirmPressed || inp.pointerTap) {
-      if (this.titleMenuIdx === 0) {
-        this.startNewCampaign();
-      } else if (this.titleMenuIdx === 1) {
+      if (this.titleMenuIdx === 0) this.startNewRun();
+      else if (this.titleMenuIdx === 1) {
         this.phase = 'HI_SCORES';
         this.audio.tick();
       } else if (this.titleMenuIdx === 2) {
@@ -450,12 +474,9 @@ export class ArcadeGame {
       ctx.restore();
     }
 
-    // Subtle arcade grid + 87.5 BPM Three-Stripes diagonal ribbons
     const beat = this.audio.getBeatInfo();
     ctx.fillStyle = '#0e1229';
-    for (let y = (this.tickCount >> 1) % 16; y < h; y += 16) {
-      ctx.fillRect(0, y, w, 1);
-    }
+    for (let y = (this.tickCount >> 1) % 16; y < h; y += 16) ctx.fillRect(0, y, w, 1);
     const stripeAlpha = 0.14 + beat.pulse * 0.22;
     ctx.save();
     ctx.fillStyle = `rgba(20, 100, 220, ${stripeAlpha.toFixed(2)})`;
@@ -471,32 +492,25 @@ export class ArcadeGame {
     }
     ctx.restore();
 
-    // Title logo or pixel header
     if (this.assets.titleLogo) {
       const targetW = Math.min(w - 24, 210);
       const targetH = Math.round((targetW / this.assets.titleLogo.width) * this.assets.titleLogo.height);
-      ctx.drawImage(this.assets.titleLogo, Math.round((w - targetW) / 2), 20, targetW, targetH);
+      ctx.drawImage(this.assets.titleLogo, Math.round((w - targetW) / 2), 18, targetW, targetH);
     } else {
-      drawType5(ctx, w / 2, 26, 'PABLOGOT', PAL.goldTitle, { scale: 3, anchor: 'c' });
-      drawType5(ctx, w / 2, 52, 'RARDEN', PAL.redTitle, { scale: 3, anchor: 'c' });
+      drawType5(ctx, w / 2, 24, 'PABLOGOT', PAL.goldTitle, { scale: 3, anchor: 'c' });
+      drawType5(ctx, w / 2, 50, 'RARDEN', PAL.redTitle, { scale: 3, anchor: 'c' });
     }
 
-    drawType5(ctx, w / 2, Math.round(h * 0.36), 'ORIGINALS // STRIPELIF3', PAL.teal[5], {
-      anchor: 'c',
-      scale: 1,
-    });
-    this.drawSprite('trefoil_badge', w / 2 - 46, Math.round(h * 0.43), false);
+    drawType5(ctx, w / 2, Math.round(h * 0.35), 'ENDLESS ROGUE // V2.0', PAL.teal[5], { anchor: 'c' });
+    this.drawSprite('trefoil_badge', w / 2 - 46, Math.round(h * 0.42), false);
     this.drawSprite('logo_pmi', 34, h - 46, false);
     this.drawSprite('logo_su', w - 34, h - 46, false);
-    this.drawThreeStripesMeter(w / 2 + 72, Math.round(h * 0.36) + 6, beat);
-
-    // Animated falcon preview
-    const flame = (this.tickCount >> 2) % 4;
-    this.drawSprite(`falcon_0_${flame}`, w / 2, Math.round(h * 0.43), false);
+    this.drawThreeStripesMeter(w / 2 + 72, Math.round(h * 0.35) + 6, beat);
+    this.drawSprite(`falcon_0_${(this.tickCount >> 2) % 4}`, w / 2, Math.round(h * 0.42), false);
 
     const items = [
-      'START MISSION',
-      'HI-SCORE TABLE',
+      'START ENDLESS RUN',
+      'RECORDS / RANKING',
       `MODE: ${this.settings.difficulty.toUpperCase()}`,
       `SCREEN: ${this.settings.aspect.toUpperCase()}`,
       `CRT SCAN: ${this.settings.crt ? 'ON' : 'OFF'}`,
@@ -507,24 +521,22 @@ export class ArcadeGame {
     items.forEach((label, i) => {
       const selected = i === this.titleMenuIdx;
       const y = menuY + i * 13;
-      if (selected) {
-        drawType5(ctx, w / 2 - 72, y, '>', PAL.ochre[5], { anchor: 'l' });
-      }
-      drawType5(ctx, w / 2, y, label, selected ? PAL.cream : PAL.silver, {
-        anchor: 'c',
-        bold: selected ? 1 : 0,
-      });
+      if (selected) drawType5(ctx, w / 2 - 74, y, '>', PAL.ochre[5], { anchor: 'l' });
+      drawType5(ctx, w / 2, y, label, selected ? PAL.cream : PAL.silver, { anchor: 'c', bold: selected ? 1 : 0 });
     });
 
-    drawType5(ctx, w / 2, h - 28, `CREDIT ${String(this.credits).padStart(2, '0')}  //  5:COIN  V1.5`, PAL.ochre[5], {
-      anchor: 'c',
-    });
-    drawType5(ctx, w / 2, h - 15, 'WASD/ARROWS   K:LASER   L:BOMB', PAL.gray, {
-      anchor: 'c',
-    });
+    drawType5(
+      ctx,
+      w / 2,
+      h - 28,
+      `BEST ${String(this.topScore).padStart(7, '0')}  W${this.career.bestWave}  //  V2.0`,
+      PAL.ochre[5],
+      { anchor: 'c' }
+    );
+    drawType5(ctx, w / 2, h - 15, 'WASD/ARROWS   K:LASER   L:BOMB', PAL.gray, { anchor: 'c' });
   }
 
-  // ==================== HI-SCORES ====================
+  // ==================== RECORDS / HI-SCORES ====================
   private updateHiScores(inp: InputState): void {
     if (inp.confirmPressed || inp.pausePressed || inp.pointerTap) {
       this.phase = 'TITLE';
@@ -539,42 +551,58 @@ export class ArcadeGame {
     ctx.fillStyle = '#060915';
     ctx.fillRect(0, 0, w, h);
 
-    drawType5(ctx, w / 2, 22, 'TOP PILOTS // HI-SCORE', PAL.goldTitle, { anchor: 'c', scale: 1, bold: 1 });
+    drawType5(ctx, w / 2, 14, 'RECORDS // ENDLESS TOP', PAL.goldTitle, { anchor: 'c', bold: 1 });
+    drawType5(
+      ctx,
+      w / 2,
+      26,
+      `RUNS ${this.career.totalRuns}  BEST W${this.career.bestWave}  KILLS ${this.career.totalKills}`,
+      PAL.teal[5],
+      { anchor: 'c' }
+    );
     ctx.fillStyle = '#483181';
-    ctx.fillRect(20, 36, w - 40, 1);
+    ctx.fillRect(16, 36, w - 32, 1);
 
-    this.highScores.forEach((entry, idx) => {
-      const y = 48 + idx * 18;
+    this.highScores.slice(0, 8).forEach((entry, idx) => {
+      const y = 44 + idx * 17;
       const col = idx === 0 ? PAL.ochre[5] : idx < 3 ? PAL.teal[5] : PAL.cream;
-      drawType5(ctx, 26, y, `${idx + 1}.`, col);
-      drawType5(ctx, 54, y, entry.name, col, { bold: 1 });
-      drawType5(ctx, w / 2 + 10, y, String(entry.score).padStart(7, '0'), col, { anchor: 'c' });
-      drawType5(ctx, w - 26, y, entry.stage, PAL.silver, { anchor: 'r' });
+      drawType5(ctx, 18, y, `${idx + 1}.`, col);
+      drawType5(ctx, 36, y, entry.name, col, { bold: 1 });
+      drawType5(ctx, w / 2 + 8, y, String(entry.score).padStart(7, '0'), col, { anchor: 'c' });
+      drawType5(ctx, w - 18, y, `W${String(entry.wave).padStart(2, '0')} ${entry.difficulty === 'ace' ? 'A' : 'N'}`, PAL.silver, { anchor: 'r' });
     });
 
-    drawType5(ctx, w / 2, h - 22, 'PRESS FIRE OR TAP TO RETURN', PAL.ochre[5], { anchor: 'c' });
+    drawType5(ctx, w / 2, h - 18, 'PRESS FIRE OR TAP TO RETURN', PAL.ochre[5], { anchor: 'c' });
   }
 
-  // ==================== CAMPAIGN START ====================
-  private startNewCampaign(): void {
-    if (this.credits <= 0) this.credits = 1;
-    this.credits -= 1;
+  // ==================== START ENDLESS RUN ====================
+  private startNewRun(): void {
     this.score = 0;
+    this.waveNum = 1;
+    this.runKills = 0;
+    this.runGraze = 0;
+    this.comboCount = 0;
+    this.comboTimer = 0;
+    this.maxCombo = 1;
+    this.isNewScoreRecord = false;
+    this.isNewWaveRecord = false;
+    this.runSaved = false;
+
+    this.perks = {};
+    this.draftChoices = [];
+    this.shieldReady = false;
+    this.shieldCooldown = 0;
+    this.reactorCharge = 0;
+    this.phoenixUsed = false;
+
     this.pLives = 3;
+    this.pMaxLives = 5;
     this.pBombs = 3;
     this.pPower = 1;
-    this.stageIdx = 0;
-    this.audio.coin();
-    this.startStage(0);
-  }
+    this.overdriveTick = 0;
+    this.trefoilStrikeTick = 0;
+    this.scrollDist = 0;
 
-  private startStage(idx: number): void {
-    this.stageIdx = idx;
-    const stage = STAGES[idx];
-    this.stageTick = 0;
-    this.mapScrollY = stage.mapHeight - this.logicalH;
-    this.nextWaveIdx = 0;
-    this.scheduledSpawns = [];
     this.enemies = [];
     this.pBullets = [];
     this.eBullets = [];
@@ -585,20 +613,120 @@ export class ArcadeGame {
     this.bombRings = [];
     this.activeBoss = null;
     this.bossWarningTick = 0;
+
     this.px = Math.round(this.logicalW / 2);
     this.py = this.logicalH - 44;
     this.pBank = 0;
     this.pInvuln = 90;
+
+    this.audio.coin();
     this.input.resetTouchLaser();
+    this.closeDraftModal();
+    this.beginWave(1);
     this.phase = 'PLAYING';
     this.updateTouchUiVisibility();
   }
 
-  // ==================== PLAYING ====================
-  private get currentStage(): StageConfig {
-    return STAGES[this.stageIdx];
+  private beginWave(num: number): void {
+    this.waveNum = num;
+    this.wave = generateEndlessWave(num, this.settings.difficulty);
+    this.waveTick = 0;
+    this.waveSpawnComplete = false;
+    this.waveClearDelay = 0;
+    this.nextWaveIdx = 0;
+    this.scheduledSpawns = [];
+    this.activeBoss = null;
   }
 
+  // ==================== ROGUELIKE DRAFT MODAL ====================
+  private openPerkDraft(): void {
+    const choices = rollPerkChoices(this.perks, this.pLives, this.pMaxLives);
+    if (choices.length === 0) {
+      this.beginWave(this.waveNum + 1);
+      return;
+    }
+    this.draftChoices = choices;
+    this.draftCursor = 0;
+    this.phase = 'PERK_DRAFT';
+    this.input.resetTouchLaser();
+    this.updateTouchUiVisibility();
+
+    const modal = document.getElementById('rogue-modal');
+    const label = document.getElementById('rogue-wave-label');
+    const container = document.getElementById('rogue-cards');
+    if (label) label.textContent = `WAVE ${this.waveNum} CLEAR · 强化三选一`;
+    if (container) {
+      container.innerHTML = '';
+      choices.forEach((p, idx) => {
+        const cur = getPerkStack(this.perks, p.id);
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = `rogue-card rogue-card-${p.rarity}${idx === 0 ? ' selected' : ''}`;
+        const lvlText = p.maxStacks === 0 ? '补给' : cur === 0 ? 'NEW' : `Lv.${cur}→${cur + 1}`;
+        btn.innerHTML =
+          `<div class="rogue-card-top"><span class="rogue-icon" style="background:${p.color};color:#060915">${p.icon}</span><span class="rogue-lvl">${lvlText}</span></div>` +
+          `<div class="rogue-name">${p.name}</div>` +
+          `<div class="rogue-desc">${p.desc}</div>`;
+        btn.addEventListener('click', () => {
+          this.audio.unlock();
+          this.applyPerkChoice(idx);
+        });
+        container.appendChild(btn);
+      });
+    }
+    modal?.classList.remove('hidden');
+    this.audio.powerup();
+  }
+
+  private closeDraftModal(): void {
+    document.getElementById('rogue-modal')?.classList.add('hidden');
+  }
+
+  private updatePerkDraft(inp: InputState): void {
+    const cards = document.querySelectorAll('#rogue-cards .rogue-card');
+    if (inp.leftPressed) {
+      this.draftCursor = (this.draftCursor + this.draftChoices.length - 1) % this.draftChoices.length;
+      this.audio.tick();
+    }
+    if (inp.rightPressed) {
+      this.draftCursor = (this.draftCursor + 1) % this.draftChoices.length;
+      this.audio.tick();
+    }
+    cards.forEach((el, i) => el.classList.toggle('selected', i === this.draftCursor));
+
+    if (inp.confirmPressed) {
+      this.applyPerkChoice(this.draftCursor);
+    }
+  }
+
+  private applyPerkChoice(idx: number): void {
+    const chosen = this.draftChoices[idx];
+    if (!chosen) return;
+    if (chosen.id === 'repair') {
+      if (this.pLives < this.pMaxLives) this.pLives += 1;
+      else if (this.pMaxLives < 6) {
+        this.pMaxLives += 1;
+        this.pLives += 1;
+      }
+      this.pBombs = Math.min(6, this.pBombs + 1);
+    } else {
+      this.perks[chosen.id] = (this.perks[chosen.id] ?? 0) + 1;
+      if (chosen.id === 'vulcan') this.pPower = Math.min(4, this.pPower + 1);
+      if (chosen.id === 'shield') {
+        this.shieldReady = true;
+        this.shieldCooldown = 0;
+      }
+    }
+    this.texts.push({ x: this.px, y: this.py - 18, text: chosen.name, color: chosen.color, tick: 0 });
+    this.closeDraftModal();
+    this.pInvuln = Math.max(this.pInvuln, 90);
+    this.beginWave(this.waveNum + 1);
+    this.phase = 'PLAYING';
+    this.updateTouchUiVisibility();
+    this.audio.powerup();
+  }
+
+  // ==================== PLAYING ====================
   private updatePlaying(inp: InputState): void {
     if (inp.pausePressed) {
       this.phase = 'PAUSED';
@@ -608,25 +736,37 @@ export class ArcadeGame {
       return;
     }
 
-    const stage = this.currentStage;
-    this.stageTick += 1;
+    this.waveTick += 1;
+    this.scrollDist += this.wave.scrollSpeed;
 
-    // Scroll map until boss arena
-    if (!this.activeBoss) {
-      this.mapScrollY = Math.max(0, this.mapScrollY - stage.scrollSpeed);
+    // Combo decay
+    if (this.comboTimer > 0) {
+      this.comboTimer -= 1;
+      if (this.comboTimer <= 0) this.comboCount = 0;
     }
 
-    // Player movement
-    const moveSpeed = inp.laser ? 1.85 : 2.65;
-    let moveX = inp.dx * moveSpeed + inp.dragDeltaX;
+    // Regenerating Quantum Shield
+    const shieldLv = getPerkStack(this.perks, 'shield');
+    if (shieldLv > 0 && !this.shieldReady) {
+      this.shieldCooldown -= 1;
+      if (this.shieldCooldown <= 0) {
+        this.shieldReady = true;
+        this.texts.push({ x: this.px, y: this.py - 16, text: 'SHIELD READY', color: PAL.teal[5], tick: 0 });
+        this.audio.powerup();
+      }
+    }
+
+    // Movement with thruster & plasma focus perks
+    const thrusterMul = 1 + getPerkStack(this.perks, 'thruster') * 0.14;
+    const plasmaLv = getPerkStack(this.perks, 'plasma');
+    const laserSlow = inp.laser ? (plasmaLv >= 2 ? 0.85 : 0.7) : 1.0;
+    const moveSpeed = 2.65 * thrusterMul * laserSlow;
+    const moveX = inp.dx * moveSpeed + inp.dragDeltaX;
     const moveY = inp.dy * moveSpeed + inp.dragDeltaY;
 
     this.px = Math.max(18, Math.min(this.logicalW - 18, this.px + moveX));
     this.py = Math.max(38, Math.min(this.logicalH - 22, this.py + moveY));
-
-    if (moveX < -0.5) this.pBank = -1;
-    else if (moveX > 0.5) this.pBank = 1;
-    else this.pBank = 0;
+    this.pBank = moveX < -0.5 ? -1 : moveX > 0.5 ? 1 : 0;
 
     if (this.pInvuln > 0) this.pInvuln -= 1;
     if (this.screenFlash > 0) this.screenFlash -= 1;
@@ -634,8 +774,7 @@ export class ArcadeGame {
     if (this.overdriveTick > 0) this.overdriveTick -= 1;
     if (this.trefoilStrikeTick > 0) this.trefoilStrikeTick -= 1;
 
-    const beat = this.audio.getBeatInfo();
-    if (beat.justDropped) {
+    if (this.audio.getBeatInfo().justDropped) {
       this.screenFlash = Math.max(this.screenFlash, 4);
     }
 
@@ -643,38 +782,44 @@ export class ArcadeGame {
     this.pLaserActive = inp.laser;
     if (this.pFireCd > 0) this.pFireCd -= 1;
     if (this.pMissileCd > 0) this.pMissileCd -= 1;
+    if (this.pDroneCd > 0) this.pDroneCd -= 1;
 
     if (inp.laser) {
       this.audio.laser();
-      if (this.stageTick % 3 === 0) {
-        this.applyLaserDamage();
-      }
+      if (this.waveTick % 3 === 0) this.applyLaserDamage();
     } else if (inp.fire && this.pFireCd <= 0) {
       this.fireMainWeapon();
       this.pFireCd = this.overdriveTick > 0 ? 4 : 6;
     }
 
-    if (this.pPower >= 3 && (inp.fire || inp.laser) && this.pMissileCd <= 0) {
-      this.fireHomingMissiles();
-      this.pMissileCd = this.pPower >= 4 ? 20 : 30;
+    const missileLv = getPerkStack(this.perks, 'missile');
+    if ((this.pPower >= 3 || missileLv > 0) && (inp.fire || inp.laser) && this.pMissileCd <= 0) {
+      this.fireHomingMissiles(missileLv);
+      this.pMissileCd = Math.max(12, (this.pPower >= 4 ? 22 : 30) - missileLv * 4);
     }
 
-    if (inp.bombPressed && this.pBombs > 0) {
-      this.triggerBomb();
+    const droneLv = getPerkStack(this.perks, 'drones');
+    if (droneLv > 0 && (inp.fire || inp.laser) && this.pDroneCd <= 0) {
+      this.fireDrones(droneLv);
+      this.pDroneCd = this.overdriveTick > 0 ? 8 : 11;
     }
 
-    // Spawn waves
-    const sec = this.stageTick / 60;
-    while (this.nextWaveIdx < stage.waves.length && stage.waves[this.nextWaveIdx].atSec <= sec) {
-      this.triggerWave(stage.waves[this.nextWaveIdx]);
+    if (inp.bombPressed && this.pBombs > 0) this.triggerBomb();
+
+    // Wave spawning
+    const sec = this.waveTick / 60;
+    while (this.nextWaveIdx < this.wave.events.length && this.wave.events[this.nextWaveIdx].atSec <= sec) {
+      this.triggerWaveEvent(this.wave.events[this.nextWaveIdx]);
       this.nextWaveIdx += 1;
     }
-
     for (let i = this.scheduledSpawns.length - 1; i >= 0; i--) {
-      if (this.scheduledSpawns[i].atTick <= this.stageTick) {
+      if (this.scheduledSpawns[i].atTick <= this.waveTick) {
         this.scheduledSpawns[i].fn();
         this.scheduledSpawns.splice(i, 1);
       }
+    }
+    if (this.nextWaveIdx >= this.wave.events.length && this.scheduledSpawns.length === 0) {
+      this.waveSpawnComplete = true;
     }
 
     this.updatePlayerBullets();
@@ -682,45 +827,81 @@ export class ArcadeGame {
     this.updateEnemyBullets();
     this.updatePickups();
     this.updateEffects();
+
+    // Wave clear detection -> next wave or Roguelike 3-card draft!
+    if (this.waveSpawnComplete && this.enemies.length === 0 && !this.activeBoss) {
+      this.waveClearDelay += 1;
+      if (this.waveClearDelay === 1) {
+        this.addScore(1000 * this.wave.sector);
+        this.texts.push({ x: this.logicalW / 2, y: Math.round(this.logicalH * 0.34), text: `WAVE ${this.waveNum} CLEAR`, color: PAL.ochre[5], tick: 0 });
+      }
+      if (this.waveClearDelay >= 65) {
+        if (this.wave.grantDraftAfter) this.openPerkDraft();
+        else this.beginWave(this.waveNum + 1);
+      }
+    }
   }
 
   private fireMainWeapon(): void {
     this.audio.shoot();
     const x = this.px;
     const y = this.py;
-    // Lv 1: Twin forward
+    const dmg = 1 + getPerkStack(this.perks, 'vulcan') * 0.2;
     for (const s of [-1, 1]) {
-      this.pBullets.push({ x: x + s * 5, y: y - 13, vx: s * 0.14, vy: -5.2, kind: 'main', dmg: 1 });
+      this.pBullets.push({ x: x + s * 5, y: y - 13, vx: s * 0.14, vy: -5.2, kind: 'main', dmg });
     }
     if (this.pPower >= 2) {
       for (const s of [-1, 1]) {
-        this.pBullets.push({ x: x + s * 11, y: y - 6, vx: s * 1.15, vy: -4.4, kind: 'spread', dmg: 1 });
+        this.pBullets.push({ x: x + s * 11, y: y - 6, vx: s * 1.15, vy: -4.4, kind: 'spread', dmg });
       }
     }
     if (this.pPower >= 3) {
-      this.pBullets.push({ x, y: y - 16, vx: 0, vy: -5.5, kind: 'main', dmg: 1 });
+      this.pBullets.push({ x, y: y - 16, vx: 0, vy: -5.5, kind: 'main', dmg });
     }
     if (this.pPower >= 4) {
       for (const s of [-1, 1]) {
-        this.pBullets.push({ x: x + s * 14, y: y - 2, vx: s * 2.0, vy: -3.8, kind: 'spread', dmg: 1 });
+        this.pBullets.push({ x: x + s * 14, y: y - 2, vx: s * 2.0, vy: -3.8, kind: 'spread', dmg });
       }
     }
   }
 
-  private fireHomingMissiles(): void {
+  private fireHomingMissiles(missileLv: number): void {
+    const pairs = Math.max(1, Math.min(3, Math.floor((missileLv + 1) / 2)));
+    const dmg = 2 + missileLv * 0.6;
+    for (let k = 0; k < pairs; k++) {
+      for (const s of [-1, 1]) {
+        this.pBullets.push({
+          x: this.px + s * (12 + k * 4),
+          y: this.py + 2 + k * 3,
+          vx: s * (0.9 + k * 0.45),
+          vy: -2.8,
+          kind: 'missile',
+          dmg,
+        });
+      }
+    }
+  }
+
+  private fireDrones(droneLv: number): void {
+    const dmg = 0.8 + droneLv * 0.35;
     for (const s of [-1, 1]) {
-      this.pBullets.push({ x: this.px + s * 12, y: this.py + 2, vx: s * 0.9, vy: -2.8, kind: 'missile', dmg: 2 });
+      const dx = this.px + s * 21;
+      const dy = this.py + 5 + Math.sin(this.tickCount * 0.1 + s) * 2;
+      this.pBullets.push({ x: dx, y: dy - 4, vx: 0, vy: -5.0, kind: 'drone', dmg });
+      if (droneLv >= 3) {
+        this.pBullets.push({ x: dx, y: dy - 2, vx: s * 0.7, vy: -4.6, kind: 'drone', dmg: dmg * 0.8 });
+      }
     }
   }
 
   private applyLaserDamage(): void {
-    const beamX1 = this.px - 4;
-    const beamX2 = this.px + 4;
-    const dmg = this.pPower >= 3 ? 2 : 1;
+    const plasmaLv = getPerkStack(this.perks, 'plasma');
+    const halfBeam = 4 + plasmaLv * 2.2;
+    const dmg = (this.pPower >= 3 ? 2 : 1) * (1 + plasmaLv * 0.3);
     for (const e of [...this.enemies]) {
       if (e.dead || e.y < 0 || e.y > this.py - 8) continue;
-      const hitW = e.kind === 'boss' ? 48 : e.kind === 'gunship' ? 22 : 14;
-      if (Math.abs(e.x - beamX1) < hitW || Math.abs(e.x - beamX2) < hitW) {
+      const hitW = (e.kind === 'boss' ? 48 : e.kind === 'gunship' ? 22 : 14) + halfBeam;
+      if (Math.abs(e.x - this.px) < hitW) {
         this.damageEnemy(e, dmg, e.x, e.y + 8);
       }
     }
@@ -728,7 +909,7 @@ export class ArcadeGame {
 
   private triggerBomb(): void {
     this.pBombs -= 1;
-    this.pInvuln = Math.max(this.pInvuln, 75);
+    this.pInvuln = Math.max(this.pInvuln, 85);
     this.screenFlash = 7;
     this.shakeTick = 22;
     this.trefoilStrikeTick = 54;
@@ -736,52 +917,49 @@ export class ArcadeGame {
     this.bombRings.push({ x: this.px, y: this.py, tick: 0 });
     this.texts.push({ x: this.logicalW / 2, y: Math.round(this.logicalH * 0.28), text: 'STRIPELIF3 // OVERDRIVE', color: PAL.teal[5], tick: 0 });
 
-    // Clear enemy bullets into bonus points
     const cleared = this.eBullets.length;
     if (cleared > 0) {
-      this.addScore(cleared * 50);
+      this.addScore(cleared * 60);
       this.eBullets = [];
     }
 
-    // 12 radial chain fireballs like bay04.py
     for (let q = 0; q < 12; q++) {
       const dist = 42 + (q % 4) * 26;
       const ang = q * 2.4;
       this.explosions.push({
         x: this.px + Math.cos(ang) * dist,
         y: this.py + Math.sin(ang) * dist * 0.74,
-        size: (q % 2 === 0 ? 22 : 16),
+        size: q % 2 === 0 ? 22 : 16,
         seed: (q % 3) as 0 | 1 | 2,
         tick: 0,
         delay: Math.floor(dist * 0.08),
       });
     }
 
+    const reactorMul = 1 + getPerkStack(this.perks, 'reactor') * 0.35;
     for (const e of [...this.enemies]) {
       if (e.y > 4 && e.y < this.logicalH) {
-        this.damageEnemy(e, e.kind === 'boss' ? 28 : 999, e.x, e.y);
+        this.damageEnemy(e, e.kind === 'boss' ? 32 * this.wave.hpScale * 0.35 * reactorMul : 9999, e.x, e.y);
       }
     }
   }
 
-  private triggerWave(w: WaveEvent): void {
+  private triggerWaveEvent(w: WaveEvent): void {
     const count = w.count ?? 1;
     const intervalTicks = Math.round((w.intervalSec ?? 0) * 60);
     for (let i = 0; i < count; i++) {
       const spawnFn = () => this.spawnEnemyFromWave(w, i, count);
       if (i === 0) spawnFn();
-      else this.scheduledSpawns.push({ atTick: this.stageTick + i * intervalTicks, fn: spawnFn });
+      else this.scheduledSpawns.push({ atTick: this.waveTick + i * intervalTicks, fn: spawnFn });
     }
   }
 
   private spawnEnemyFromWave(w: WaveEvent, idx: number, count: number): void {
-    const diffMul = this.settings.difficulty === 'ace' ? 1.35 : 1.0;
     const x = Math.round(w.xNorm * this.logicalW);
     const isLast = idx === count - 1;
 
     if (w.kind === 'boss') {
-      const variant = w.bossVariant ?? this.currentStage.bossVariant;
-      const hp = Math.round((w.hp ?? this.currentStage.bossHp) * diffMul);
+      const hp = Math.round(w.hp ?? 180 * this.wave.hpScale);
       const boss: Enemy = {
         id: this.nextEnemyId++,
         kind: 'boss',
@@ -796,7 +974,7 @@ export class ArcadeGame {
         age: 0,
         palette: 'deep',
         truckKind: 0,
-        bossVariant: variant,
+        bossVariant: w.bossVariant ?? this.wave.bossVariant,
         hitFlash: 0,
         fireCd: 70,
         phase: 0,
@@ -804,20 +982,21 @@ export class ArcadeGame {
       };
       this.enemies.push(boss);
       this.activeBoss = boss;
-      this.bossWarningTick = 120;
+      this.bossWarningTick = 110;
       this.audio.incoming();
       return;
     }
 
-    const hp = Math.round((w.hp ?? (w.kind === 'gunship' ? 24 : w.kind === 'turret' ? 6 : 2)) * diffMul);
-    const enemy: Enemy = {
+    const baseHp = w.hp ?? (w.kind === 'gunship' ? 22 : w.kind === 'turret' ? 5 : 2);
+    const hp = Math.max(1, Math.round(baseHp * this.wave.hpScale));
+    this.enemies.push({
       id: this.nextEnemyId++,
       kind: w.kind,
       x,
       y: w.kind === 'gunship' ? -28 : -16,
       baseX: x,
       vx: (w.dxNorm ?? 0) * this.logicalW * 0.008,
-      vy: w.kind === 'truck' || w.kind === 'turret' ? this.currentStage.scrollSpeed : (w.vy ?? 1.15),
+      vy: w.kind === 'truck' || w.kind === 'turret' ? this.wave.scrollSpeed : (w.vy ?? 1.15),
       sway: w.sway ?? 20,
       hp,
       maxHp: hp,
@@ -826,22 +1005,20 @@ export class ArcadeGame {
       truckKind: w.truckKind ?? 0,
       drop: isLast ? w.drop : undefined,
       hitFlash: 0,
-      fireCd: 40 + (idx % 4) * 18,
+      fireCd: Math.max(24, 48 + (idx % 4) * 16 - this.wave.loop * 4),
       phase: 0,
       dead: false,
-    };
-    this.enemies.push(enemy);
+    });
   }
 
   private updatePlayerBullets(): void {
     for (let i = this.pBullets.length - 1; i >= 0; i--) {
       const b = this.pBullets[i];
       if (b.kind === 'missile') {
-        // Gentle homing toward nearest enemy
         let best: Enemy | null = null;
         let bestDist = 1e9;
         for (const e of this.enemies) {
-          if (e.y < 10) continue;
+          if (e.dead || e.y < 10) continue;
           const d = Math.hypot(e.x - b.x, e.y - b.y);
           if (d < bestDist) {
             bestDist = d;
@@ -850,13 +1027,13 @@ export class ArcadeGame {
         }
         if (best) {
           const ang = Math.atan2(best.y - b.y, best.x - b.x);
-          b.vx = b.vx * 0.88 + Math.cos(ang) * 3.6 * 0.12;
-          b.vy = b.vy * 0.88 + Math.sin(ang) * 3.6 * 0.12;
+          b.vx = b.vx * 0.86 + Math.cos(ang) * 3.9 * 0.14;
+          b.vy = b.vy * 0.86 + Math.sin(ang) * 3.9 * 0.14;
         }
       }
       b.x += b.vx;
       b.y += b.vy;
-      if (b.y < -12 || b.x < -12 || b.x > this.logicalW + 12) {
+      if (b.y < -14 || b.x < -14 || b.x > this.logicalW + 14 || b.y > this.logicalH + 14) {
         this.pBullets.splice(i, 1);
         continue;
       }
@@ -886,47 +1063,50 @@ export class ArcadeGame {
       return;
     }
 
-    // Destroyed!
     e.dead = true;
     const idx = this.enemies.indexOf(e);
     if (idx !== -1) this.enemies.splice(idx, 1);
 
+    this.runKills += 1;
+    this.comboCount += 1;
+    this.comboTimer = 240;
+    if (this.comboCount > this.maxCombo) this.maxCombo = this.comboCount;
+    this.chargeReactor(e.kind === 'boss' ? 12 : e.kind === 'gunship' ? 3 : 1);
+
+    // Chain Napalm perk shrapnel burst
+    const napalmLv = getPerkStack(this.perks, 'napalm');
+    if (napalmLv > 0 && e.kind !== 'boss') {
+      const bolts = 3 + napalmLv * 2;
+      for (let k = 0; k < bolts; k++) {
+        const ang = (k / bolts) * Math.PI * 2 + e.id * 0.4;
+        this.pBullets.push({ x: e.x, y: e.y, vx: Math.cos(ang) * 3.1, vy: Math.sin(ang) * 3.1, kind: 'shrapnel', dmg: 1.5 * napalmLv });
+      }
+    }
+
     if (e.kind === 'boss') {
       this.activeBoss = null;
-      this.pInvuln = Math.max(this.pInvuln, 160);
+      this.pInvuln = Math.max(this.pInvuln, 150);
       this.eBullets = [];
       this.enemies = [];
       this.scheduledSpawns = [];
       this.shakeTick = 32;
       this.screenFlash = 8;
       this.audio.bomb();
-      const pts = e.bossVariant === 'citadel' ? 30000 : e.bossVariant === 'carrier' ? 20000 : 12500;
+      const basePts = (e.bossVariant === 'citadel' ? 28000 : e.bossVariant === 'carrier' ? 18000 : 12500) * this.wave.loop;
+      const pts = Math.round(basePts * this.getScoreMultiplier());
       this.addScore(pts);
-      this.texts.push({ x: e.x, y: e.y, text: String(pts), color: PAL.cream, tick: 0 });
+      this.texts.push({ x: e.x, y: e.y, text: `+${pts}`, color: PAL.cream, tick: 0 });
       for (let q = 0; q < 10; q++) {
-        this.explosions.push({
-          x: e.x + Math.cos(q * 2.4) * 38,
-          y: e.y + Math.sin(q * 2.4) * 16,
-          size: q % 2 === 0 ? 34 : 22,
-          seed: (q % 3) as 0 | 1 | 2,
-          tick: 0,
-          delay: q * 4,
-        });
+        this.explosions.push({ x: e.x + Math.cos(q * 2.4) * 38, y: e.y + Math.sin(q * 2.4) * 16, size: q % 2 === 0 ? 34 : 22, seed: (q % 3) as 0 | 1 | 2, tick: 0, delay: q * 4 });
       }
       this.explosions.push({ x: e.x, y: e.y, size: 48, seed: 1, tick: 0, delay: 10 });
-      this.scheduledSpawns.push({
-        atTick: this.stageTick + 95,
-        fn: () => {
-          this.phase = 'STAGE_CLEAR';
-          this.stageClearTick = 0;
-          this.updateTouchUiVisibility();
-        },
-      });
+      this.waveSpawnComplete = true;
       return;
     }
 
     this.audio.explode(e.kind === 'gunship');
-    const pts = e.kind === 'gunship' ? 1200 : e.kind === 'truck' || e.kind === 'turret' ? 500 : 200;
+    const basePts = e.kind === 'gunship' ? 1200 : e.kind === 'truck' || e.kind === 'turret' ? 500 : 200;
+    const pts = Math.round(basePts * this.getScoreMultiplier());
     this.addScore(pts);
     this.texts.push({ x: e.x, y: e.y, text: String(pts), color: PAL.cream, tick: 0 });
     this.explosions.push({
@@ -939,24 +1119,34 @@ export class ArcadeGame {
     });
 
     if (e.kind === 'truck' || e.kind === 'turret') {
-      this.craters.push({ x: e.x, mapY: this.mapScrollY + e.y });
+      this.craters.push({ x: e.x, worldY: this.scrollDist + (this.logicalH - e.y) });
+      if (this.craters.length > 18) this.craters.shift();
     }
 
     if (e.drop) {
-      this.pickups.push({
-        x: e.x,
-        y: e.y,
-        vy: 0.75,
-        kind: e.drop,
-        magnetTick: -1,
-        startX: e.x,
-        startY: e.y,
-      });
+      this.pickups.push({ x: e.x, y: e.y, vy: 0.78, kind: e.drop, magnetTick: -1, startX: e.x, startY: e.y });
+    }
+  }
+
+  private chargeReactor(amount: number): void {
+    const lv = getPerkStack(this.perks, 'reactor');
+    if (lv <= 0) return;
+    const needed = lv >= 3 ? 22 : lv === 2 ? 28 : 36;
+    this.reactorCharge += amount;
+    if (this.reactorCharge >= needed) {
+      this.reactorCharge -= needed;
+      if (this.pBombs < 6) {
+        this.pBombs += 1;
+        this.texts.push({ x: this.px, y: this.py - 18, text: 'REACTOR BOMB +1', color: PAL.teal[5], tick: 0 });
+        this.audio.powerup();
+      } else {
+        this.addScore(1500);
+      }
     }
   }
 
   private updateEnemies(): void {
-    const bulletMul = this.settings.difficulty === 'ace' ? 1.25 : 1.0;
+    const bSpd = this.wave.bulletSpeedScale;
 
     for (let i = this.enemies.length - 1; i >= 0; i--) {
       const e = this.enemies[i];
@@ -971,14 +1161,12 @@ export class ArcadeGame {
         e.y = Math.min(62, -28 + e.age * 0.85) + Math.sin(e.age * 0.04) * 5;
         e.x = e.baseX + Math.sin(e.age * 0.025) * 32;
       } else if (e.kind === 'truck' || e.kind === 'turret') {
-        e.y += this.currentStage.scrollSpeed;
-        if (e.kind === 'truck') {
-          e.x = e.baseX + Math.sin(e.age * 0.012) * 8;
-        }
+        e.y += this.wave.scrollSpeed;
+        if (e.kind === 'truck') e.x = e.baseX + Math.sin(e.age * 0.012) * 8;
       } else if (e.kind === 'boss') {
         const targetY = this.logicalH > 260 ? 74 : 58;
         e.y = Math.min(targetY, -48 + e.age * 0.85) + Math.sin(e.age * 0.045) * 6;
-        e.x = this.logicalW / 2 + Math.sin(e.age * 0.028 - 0.5) * (this.logicalW * 0.14);
+        e.x = this.logicalW / 2 + Math.sin(e.age * 0.028 - 0.5) * (this.logicalW * 0.15);
       }
 
       if (e.kind !== 'boss' && e.y > this.logicalH + 28) {
@@ -986,137 +1174,156 @@ export class ArcadeGame {
         continue;
       }
 
-      // Enemy firing
       e.fireCd -= 1;
       if (e.fireCd <= 0 && e.y > 14 && e.y < this.py - 28) {
         if (e.kind === 'manta') {
-          this.spawnAimedShot(e.x, e.y + 4, 1.55 * bulletMul, 0);
-          e.fireCd = this.settings.difficulty === 'ace' ? 75 : 105;
+          this.spawnAimedShot(e.x, e.y + 4, 1.52 * bSpd, 0);
+          e.fireCd = Math.max(52, 102 - this.wave.loop * 10);
         } else if (e.kind === 'truck' || e.kind === 'turret') {
-          for (const off of [-0.17, 0, 0.17]) {
-            this.spawnAimedShot(e.x, e.y + 3, 1.55 * bulletMul, off);
-          }
-          e.fireCd = this.settings.difficulty === 'ace' ? 75 : 98;
+          for (const off of [-0.18, 0, 0.18]) this.spawnAimedShot(e.x, e.y + 3, 1.52 * bSpd, off);
+          e.fireCd = Math.max(55, 96 - this.wave.loop * 8);
         } else if (e.kind === 'gunship') {
-          for (let k = -2; k <= 2; k++) {
-            this.spawnAimedShot(e.x, e.y + 8, 1.65 * bulletMul, k * 0.22);
-          }
-          e.fireCd = 82;
+          const half = Math.min(3, 1 + Math.floor(this.wave.loop / 2));
+          for (let k = -half; k <= half; k++) this.spawnAimedShot(e.x, e.y + 8, 1.6 * bSpd, k * 0.22);
+          e.fireCd = Math.max(48, 80 - this.wave.loop * 8);
         } else if (e.kind === 'boss') {
           const hpRatio = e.hp / e.maxHp;
-          if (hpRatio > 0.5) {
-            for (let k = 0; k < 7; k++) {
-              const ang = 0.35 + k * 0.4 + 0.14 * Math.sin(e.age * 0.09);
-              this.eBullets.push({
-                x: e.x,
-                y: e.y + 8,
-                vx: Math.cos(ang) * 1.65 * bulletMul,
-                vy: Math.sin(ang) * 1.65 * bulletMul,
-                kind: 1,
-              });
-            }
-            e.fireCd = 34;
-          } else {
-            // Enraged phase 2: radial ring + aimed twin streams
-            const count = e.bossVariant === 'citadel' ? 12 : 9;
+          if (hpRatio > 0.55) {
+            const count = 6 + Math.min(5, this.wave.loop);
             for (let k = 0; k < count; k++) {
-              const ang = (k / count) * Math.PI * 2 + e.age * 0.03;
-              this.eBullets.push({
-                x: e.x,
-                y: e.y + 4,
-                vx: Math.cos(ang) * 1.55 * bulletMul,
-                vy: Math.sin(ang) * 1.55 * bulletMul,
-                kind: 1,
-              });
+              const ang = 0.28 + k * (2.58 / (count - 1)) + 0.14 * Math.sin(e.age * 0.09);
+              this.eBullets.push({ x: e.x, y: e.y + 8, vx: Math.cos(ang) * 1.58 * bSpd, vy: Math.sin(ang) * 1.58 * bSpd, kind: 1, grazed: false });
             }
-            e.fireCd = 42;
+            e.fireCd = Math.max(24, 34 - this.wave.loop * 2);
+          } else {
+            const count = Math.min(18, (e.bossVariant === 'citadel' ? 12 : 9) + this.wave.loop * 2);
+            for (let k = 0; k < count; k++) {
+              const ang = (k / count) * Math.PI * 2 + e.age * 0.032;
+              this.eBullets.push({ x: e.x, y: e.y + 4, vx: Math.cos(ang) * 1.48 * bSpd, vy: Math.sin(ang) * 1.48 * bSpd, kind: 1, grazed: false });
+            }
+            e.fireCd = Math.max(26, 42 - this.wave.loop * 3);
           }
         }
       }
 
-      // Airborne collision with player
       if (e.kind !== 'truck' && e.kind !== 'turret' && this.pInvuln <= 0) {
         const hw = e.kind === 'boss' ? 40 : 12;
         const hh = e.kind === 'boss' ? 22 : 10;
-        if (Math.abs(e.x - this.px) < hw && Math.abs(e.y - this.py) < hh) {
-          this.killPlayer();
-        }
+        if (Math.abs(e.x - this.px) < hw && Math.abs(e.y - this.py) < hh) this.hitPlayer();
       }
     }
   }
 
   private spawnAimedShot(x: number, y: number, speed: number, angleOffset: number): void {
     const ang = Math.atan2(this.py - y, this.px - x) + angleOffset;
-    this.eBullets.push({
-      x,
-      y,
-      vx: Math.cos(ang) * speed,
-      vy: Math.sin(ang) * speed,
-      kind: 0,
-    });
+    this.eBullets.push({ x, y, vx: Math.cos(ang) * speed, vy: Math.sin(ang) * speed, kind: 0, grazed: false });
   }
 
   private updateEnemyBullets(): void {
+    const thrusterLv = getPerkStack(this.perks, 'thruster');
+    const grazeRad = 13 + thrusterLv * 4;
     for (let i = this.eBullets.length - 1; i >= 0; i--) {
       const b = this.eBullets[i];
       b.x += b.vx;
       b.y += b.vy;
-      if (b.x < -6 || b.x > this.logicalW + 6 || b.y < -6 || b.y > this.logicalH + 6) {
+      if (b.x < -8 || b.x > this.logicalW + 8 || b.y < -8 || b.y > this.logicalH + 8) {
         this.eBullets.splice(i, 1);
         continue;
       }
-      if (this.pInvuln <= 0 && Math.abs(b.x - this.px) < 4 && Math.abs(b.y - this.py) < 4) {
+      const dist = Math.hypot(b.x - this.px, b.y - this.py);
+      if (dist < 4 && this.pInvuln <= 0) {
         this.eBullets.splice(i, 1);
-        this.killPlayer();
+        this.hitPlayer();
+      } else if (!b.grazed && dist < grazeRad && this.pInvuln <= 0) {
+        b.grazed = true;
+        this.runGraze += 1;
+        this.comboTimer = Math.max(this.comboTimer, 180);
+        this.addScore(Math.round((100 + thrusterLv * 35) * this.getScoreMultiplier()));
+        this.chargeReactor(1);
+        this.explosions.push({ x: b.x, y: b.y, size: 8, seed: 2, tick: 0, delay: 0 });
       }
     }
   }
 
-  private killPlayer(): void {
+  private hitPlayer(): void {
+    // 1. Check Quantum Shield absorb
+    if (this.shieldReady) {
+      this.shieldReady = false;
+      const lv = getPerkStack(this.perks, 'shield');
+      this.shieldCooldown = Math.max(840, 1800 - (lv - 1) * 420);
+      this.pInvuln = 90;
+      this.eBullets = [];
+      this.shakeTick = 12;
+      this.bombRings.push({ x: this.px, y: this.py, tick: 0 });
+      this.texts.push({ x: this.px, y: this.py - 16, text: 'SHIELD BREAK', color: PAL.teal[5], tick: 0 });
+      this.audio.bomb();
+      return;
+    }
+
+    // 2. Normal hit
     this.audio.explode(true);
-    this.shakeTick = 16;
+    this.shakeTick = 18;
     this.explosions.push({ x: this.px, y: this.py, size: 34, seed: 2, tick: 0, delay: 0 });
     this.pLives -= 1;
-    this.pPower = Math.max(1, this.pPower - 1);
+    this.comboCount = Math.floor(this.comboCount * 0.5);
     this.eBullets = [];
 
     if (this.pLives > 0) {
       this.px = Math.round(this.logicalW / 2);
       this.py = this.logicalH - 42;
       this.pInvuln = 120;
-    } else {
-      this.phase = 'CONTINUE';
-      this.continueTimer = 9;
-      this.continueTick = 0;
-      this.updateTouchUiVisibility();
+      return;
     }
+
+    // 3. Check Phoenix Core legendary revive!
+    if (getPerkStack(this.perks, 'phoenix') > 0 && !this.phoenixUsed) {
+      this.phoenixUsed = true;
+      this.pLives = Math.max(2, Math.floor(this.pMaxLives * 0.6));
+      this.pBombs = Math.max(this.pBombs, 2);
+      this.pInvuln = 180;
+      this.trefoilStrikeTick = 54;
+      this.screenFlash = 8;
+      this.bombRings.push({ x: this.px, y: this.py, tick: 0 });
+      this.texts.push({ x: this.logicalW / 2, y: Math.round(this.logicalH * 0.36), text: 'PHOENIX REBIRTH', color: PAL.ochre[5], tick: 0 });
+      this.audio.bomb();
+      return;
+    }
+
+    // 4. Permadeath -> Run Over & Record Entry
+    this.isNewScoreRecord = this.score > this.career.bestScore;
+    this.isNewWaveRecord = this.waveNum > this.career.bestWave;
+    this.runSaved = false;
+    this.initialCursor = 0;
+    this.phase = 'RUN_OVER';
+    this.input.resetTouchLaser();
+    this.updateTouchUiVisibility();
   }
 
   private updatePickups(): void {
+    const magnetLv = getPerkStack(this.perks, 'magnet');
+    const pullDist = 42 + magnetLv * 45;
     for (let i = this.pickups.length - 1; i >= 0; i--) {
       const p = this.pickups[i];
       if (p.magnetTick >= 0) {
         p.magnetTick += 1;
-        const q = Math.min(1, p.magnetTick / 20);
+        const q = Math.min(1, p.magnetTick / 16);
         p.x = p.startX + (this.px - p.startX) * q;
         p.y = p.startY + (this.py - p.startY) * q;
       } else {
         p.y += p.vy;
-        if (Math.hypot(p.x - this.px, p.y - this.py) < 36) {
+        if (Math.hypot(p.x - this.px, p.y - this.py) < pullDist) {
           p.magnetTick = 0;
           p.startX = p.x;
           p.startY = p.y;
         }
       }
 
-      if (Math.hypot(p.x - this.px, p.y - this.py) < 12) {
+      if (Math.hypot(p.x - this.px, p.y - this.py) < 13) {
         this.collectPickup(p);
         this.pickups.splice(i, 1);
         continue;
       }
-      if (p.y > this.logicalH + 16) {
-        this.pickups.splice(i, 1);
-      }
+      if (p.y > this.logicalH + 16) this.pickups.splice(i, 1);
     }
   }
 
@@ -1127,18 +1334,19 @@ export class ArcadeGame {
         this.pPower += 1;
         this.texts.push({ x: this.px, y: this.py - 14, text: 'POWER UP', color: PAL.cream, tick: 0 });
       } else {
-        this.addScore(2000);
-        this.texts.push({ x: this.px, y: this.py - 14, text: 'MAX 2000', color: PAL.ochre[5], tick: 0 });
+        this.addScore(Math.round(2000 * this.getScoreMultiplier()));
+        this.texts.push({ x: this.px, y: this.py - 14, text: 'MAX +2000', color: PAL.ochre[5], tick: 0 });
       }
     } else if (p.kind === 'B') {
       this.pBombs = Math.min(6, this.pBombs + 1);
       this.texts.push({ x: this.px, y: this.py - 14, text: 'BOMB +1', color: PAL.red[5], tick: 0 });
     } else if (p.kind === 'M') {
-      this.addScore(2500);
-      this.overdriveTick = 300;
-      this.texts.push({ x: this.px, y: this.py - 14, text: 'STRIPELIF3 +2500', color: PAL.teal[5], tick: 0 });
+      const bonus = Math.round(2500 * this.getScoreMultiplier());
+      this.addScore(bonus);
+      this.overdriveTick = 300 + getPerkStack(this.perks, 'magnet') * 180;
+      this.texts.push({ x: this.px, y: this.py - 14, text: `STRIPELIF3 +${bonus}`, color: PAL.teal[5], tick: 0 });
     } else if (p.kind === '1') {
-      this.pLives = Math.min(5, this.pLives + 1);
+      this.pLives = Math.min(this.pMaxLives, this.pLives + 1);
       this.texts.push({ x: this.px, y: this.py - 14, text: '1UP', color: PAL.teal[5], tick: 0 });
     }
   }
@@ -1146,39 +1354,29 @@ export class ArcadeGame {
   private updateEffects(): void {
     for (let i = this.explosions.length - 1; i >= 0; i--) {
       const ex = this.explosions[i];
-      if (ex.delay > 0) {
-        ex.delay -= 1;
-        continue;
-      }
-      ex.tick += 1;
-      if (ex.tick >= 36) this.explosions.splice(i, 1);
+      if (ex.delay > 0) ex.delay -= 1;
+      else if (++ex.tick >= 36) this.explosions.splice(i, 1);
     }
     for (let i = this.bombRings.length - 1; i >= 0; i--) {
-      this.bombRings[i].tick += 1;
-      if (this.bombRings[i].tick >= 24) this.bombRings.splice(i, 1);
+      if (++this.bombRings[i].tick >= 24) this.bombRings.splice(i, 1);
     }
     for (let i = this.texts.length - 1; i >= 0; i--) {
-      this.texts[i].tick += 1;
-      if (this.texts[i].tick >= 36) this.texts.splice(i, 1);
+      if (++this.texts[i].tick >= 36) this.texts.splice(i, 1);
     }
   }
 
   private addScore(pts: number): void {
     this.score += pts;
-    if (this.score > this.topScore) {
-      this.topScore = this.score;
-    }
+    if (this.score > this.topScore) this.topScore = this.score;
   }
 
-  // ==================== RENDER PLAYING ====================
+  // ==================== RENDERING ====================
   private drawSprite(key: string, cx: number, cy: number, shadow = false): void {
     const r: SpriteRect | undefined = this.assets.sprites[key];
     if (!r) return;
     const dx = Math.round(cx) - Math.floor(r.w / 2);
     const dy = Math.round(cy) - Math.floor(r.h / 2);
-    if (shadow) {
-      this.bufCtx.drawImage(this.assets.shadowImg, r.x, r.y, r.w, r.h, dx + 7, dy + 10, r.w, r.h);
-    }
+    if (shadow) this.bufCtx.drawImage(this.assets.shadowImg, r.x, r.y, r.w, r.h, dx + 7, dy + 10, r.w, r.h);
     this.bufCtx.drawImage(this.assets.spritesImg, r.x, r.y, r.w, r.h, dx, dy, r.w, r.h);
   }
 
@@ -1186,70 +1384,78 @@ export class ArcadeGame {
     const ctx = this.bufCtx;
     const w = this.logicalW;
     const h = this.logicalH;
-    const stage = this.currentStage;
-    const mapImg = this.assets.stageMaps[stage.mapIndex];
+    const mapImg = this.assets.stageMaps[this.wave.biomeIdx];
+    const mh = mapImg.height;
 
-    // Background map slice (centered cleanly for both 320w and 240w vertical)
+    // Seamless infinite vertical wrapping across map height!
     const maxSrcX = Math.max(0, mapImg.width - w);
-    const maxSrcY = Math.max(0, mapImg.height - h);
     const baseCenterX = Math.round((mapImg.width - w) / 2);
-    const srcX = Math.max(0, Math.min(maxSrcX, Math.round(baseCenterX + 14 * Math.sin(this.stageTick * 0.013))));
-    const srcY = Math.max(0, Math.min(maxSrcY, Math.round(this.mapScrollY)));
-    ctx.drawImage(mapImg, srcX, srcY, w, h, 0, 0, w, h);
+    const srcX = Math.max(0, Math.min(maxSrcX, Math.round(baseCenterX + 14 * Math.sin(this.scrollDist * 0.008))));
+    const modScroll = ((Math.floor(this.scrollDist) % mh) + mh) % mh;
+    const topSrcY = ((mh - modScroll - h) % mh + mh) % mh;
 
-    // Animated sea sparkle pixels on ocean stages
-    if (stage.sparkleOcean) {
+    if (topSrcY + h <= mh) {
+      ctx.drawImage(mapImg, srcX, topSrcY, w, h, 0, 0, w, h);
+    } else {
+      const part1 = mh - topSrcY;
+      const part2 = h - part1;
+      ctx.drawImage(mapImg, srcX, topSrcY, w, part1, 0, 0, w, part1);
+      ctx.drawImage(mapImg, srcX, 0, w, part2, 0, part1, w, part2);
+    }
+
+    // Subtle loop-tier atmosphere tint on Loop 2+
+    if (this.wave.loop === 2) {
+      ctx.fillStyle = 'rgba(180, 42, 64, 0.11)';
+      ctx.fillRect(0, 0, w, h);
+    } else if (this.wave.loop >= 3) {
+      ctx.fillStyle = this.wave.loop % 2 === 1 ? 'rgba(10, 140, 195, 0.12)' : 'rgba(195, 110, 20, 0.12)';
+      ctx.fillRect(0, 0, w, h);
+    }
+
+    if (this.wave.sparkleOcean) {
       ctx.fillStyle = PAL.sea[5];
       for (let i = 0; i < 24; i++) {
-        if ((i + (this.stageTick >> 3)) % 4 === 0) {
-          const sx = (i * 53 + (this.stageTick >> 3)) % w;
-          const sy = (i * 71 + Math.round(srcY * 0.5)) % h;
-          ctx.fillRect(sx, sy, 2 + (i % 3), 1);
+        if ((i + (this.tickCount >> 3)) % 4 === 0) {
+          ctx.fillRect((i * 53 + (this.tickCount >> 3)) % w, (i * 71 + Math.floor(this.scrollDist * 0.6)) % h, 2 + (i % 3), 1);
         }
       }
     }
 
-    // Ground blast craters
+    // Persistent scrolling blast craters
     for (const c of this.craters) {
-      const cy = Math.round(c.mapY - this.mapScrollY);
+      const cy = Math.round(h - (c.worldY - this.scrollDist));
       if (cy < -16 || cy > h + 16) continue;
       ctx.fillStyle = PAL.olive[0];
       ctx.fillRect(c.x - 9, cy - 7, 18, 14);
       ctx.fillStyle = PAL.ink;
       ctx.fillRect(c.x - 6, cy - 5, 12, 10);
-      ctx.fillStyle = PAL.red[(this.stageTick >> 3) % 3];
+      ctx.fillStyle = PAL.red[(this.tickCount >> 3) % 3];
       ctx.fillRect(c.x - 3, cy - 2, 2, 2);
       ctx.fillRect(c.x + 2, cy + 1, 2, 2);
     }
 
-    // Ground enemies first (trucks/turrets)
+    // Ground enemies
     for (const e of this.enemies) {
       if (e.kind !== 'truck' && e.kind !== 'turret') continue;
       const angIdx = ((Math.round((Math.atan2(this.py - e.y, this.px - e.x) * 16) / Math.PI) % 32) + 32) % 32;
-      if (e.kind === 'truck') {
-        this.drawSprite(`truck_${e.truckKind}_${angIdx}`, e.x, e.y, false);
-      } else {
-        this.drawSprite(`turret_${angIdx}`, e.x, e.y, false);
-      }
+      this.drawSprite(e.kind === 'truck' ? `truck_${e.truckKind}_${angIdx}` : `turret_${angIdx}`, e.x, e.y, false);
     }
 
     // Pickups
     for (const p of this.pickups) {
-      this.drawSprite(`pickup_${p.kind}_${(this.stageTick >> 3) % 2}`, p.x, p.y, false);
+      this.drawSprite(`pickup_${p.kind}_${(this.tickCount >> 3) % 2}`, p.x, p.y, false);
     }
 
-    // Airborne enemies & Boss
+    // Air enemies & Boss
     for (const e of this.enemies) {
       if (e.kind === 'truck' || e.kind === 'turret') continue;
       if (e.kind === 'manta') {
         const b = Math.round(Math.cos(e.age * 0.028) * Math.sign(e.sway || 1));
         this.drawSprite(`manta_${e.palette}_${b}`, e.x, e.y, true);
       } else if (e.kind === 'gunship') {
-        const pName = e.palette === 'crimson' ? 'crimson' : 'slate';
-        this.drawSprite(`gunship_${pName}_${(this.stageTick >> 3) % 2}`, e.x, e.y, true);
+        this.drawSprite(`gunship_${e.palette === 'crimson' ? 'crimson' : 'slate'}_${(this.tickCount >> 3) % 2}`, e.x, e.y, true);
       } else if (e.kind === 'boss') {
-        const frame = (this.stageTick >> 2) % 16;
-        this.drawSprite(`${e.bossVariant ?? 'cruiser'}_${frame}`, e.x, e.y, true);
+        this.drawSprite(`${e.bossVariant ?? 'cruiser'}_${(this.tickCount >> 2) % 16}`, e.x, e.y, true);
       }
       if (e.hitFlash > 0) {
         ctx.fillStyle = PAL.cream;
@@ -1267,6 +1473,12 @@ export class ArcadeGame {
         ctx.fillRect(u - 1, v - 3, 3, 6);
         ctx.fillStyle = PAL.cream;
         ctx.fillRect(u, v - 3, 1, 2);
+      } else if (b.kind === 'drone') {
+        ctx.fillStyle = '#55dcff';
+        ctx.fillRect(u - 1, v - 3, 2, 6);
+      } else if (b.kind === 'shrapnel') {
+        ctx.fillStyle = PAL.ochre[5];
+        ctx.fillRect(u - 1, v - 1, 3, 3);
       } else {
         const col = this.overdriveTick > 0 ? PAL.teal : b.kind === 'main' ? PAL.red : PAL.ochre;
         ctx.fillStyle = col[2];
@@ -1278,33 +1490,43 @@ export class ArcadeGame {
       }
     }
 
-    // Twin Blue Plasma Laser (bay04.py faithful)
+    // Twin Blue Plasma Laser
     if (this.pLaserActive) {
+      const extraW = getPerkStack(this.perks, 'plasma') * 2;
       for (const s of [-4, 4]) {
         const lx = Math.round(this.px + s);
         ctx.fillStyle = '#0b73da';
-        ctx.fillRect(lx - 2, 0, 4, this.py - 11);
+        ctx.fillRect(lx - 2 - extraW, 0, 4 + extraW * 2, this.py - 11);
         ctx.fillStyle = '#55dcff';
-        ctx.fillRect(lx - 1, 0, 2, this.py - 11);
+        ctx.fillRect(lx - 1 - Math.floor(extraW / 2), 0, 2 + extraW, this.py - 11);
         ctx.fillStyle = PAL.cream;
         ctx.fillRect(lx, 0, 1, this.py - 11);
-        ctx.fillStyle = '#368ad6';
-        for (let jy = (this.stageTick * 2) % 10; jy < this.py - 11; jy += 10) {
-          ctx.fillRect(lx - 1, jy, 3, 2);
-        }
       }
-      ctx.fillStyle = PAL.cream;
-      ctx.fillRect(Math.round(this.px) - 2, Math.round(this.py) - 14, 5, 2);
     }
 
-    // Player Falcon
+    // Orbiting Wingman Drones
+    if (getPerkStack(this.perks, 'drones') > 0) {
+      for (const s of [-1, 1]) {
+        const dx = Math.round(this.px + s * 21);
+        const dy = Math.round(this.py + 5 + Math.sin(this.tickCount * 0.1 + s) * 2);
+        ctx.fillStyle = PAL.ink;
+        ctx.fillRect(dx - 4, dy - 3, 8, 6);
+        ctx.fillStyle = s < 0 ? '#e6ead6' : '#55dcff';
+        ctx.fillRect(dx - 3, dy - 2, 6, 4);
+        ctx.fillStyle = '#1464dc';
+        ctx.fillRect(dx - 1, dy - 3, 2, 2);
+      }
+    }
+
+    // Player Falcon & Quantum Shield
     if (this.pInvuln <= 0 || Math.floor(this.pInvuln / 4) % 2 === 0) {
-      const flame = (this.stageTick >> 2) % 4;
-      this.drawSprite(`falcon_${this.pBank}_${flame}`, this.px, this.py, true);
-      if (this.pPower >= 2 && this.stageTick % 8 < 5) {
-        ctx.fillStyle = PAL.cream;
-        ctx.fillRect(Math.round(this.px) - 16, Math.round(this.py) + 7, 1, 1);
-        ctx.fillRect(Math.round(this.px) + 16, Math.round(this.py) + 7, 1, 1);
+      this.drawSprite(`falcon_${this.pBank}_${(this.tickCount >> 2) % 4}`, this.px, this.py, true);
+      if (this.shieldReady) {
+        ctx.strokeStyle = this.tickCount % 16 < 8 ? '#55dcff' : '#d6ffeb';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(Math.round(this.px), Math.round(this.py), 19, 0, Math.PI * 2);
+        ctx.stroke();
       }
     }
 
@@ -1325,50 +1547,34 @@ export class ArcadeGame {
     // Explosions
     for (const ex of this.explosions) {
       if (ex.delay > 0) continue;
-      const frame = Math.min(17, Math.floor(ex.tick / 2));
-      this.drawSprite(`fire_${ex.size}_${ex.seed}_${frame}`, ex.x, ex.y - ex.tick * 0.25, false);
+      this.drawSprite(`fire_${ex.size}_${ex.seed}_${Math.min(17, Math.floor(ex.tick / 2))}`, ex.x, ex.y - ex.tick * 0.25, false);
     }
 
-    // Trefoil Bomb Overdrive + 3-Stripes Diagonal Laser Sweep
+    // Trefoil Bomb Overdrive + 3-Stripes Sweep
     const beat = this.audio.getBeatInfo();
     if (this.trefoilStrikeTick > 0) {
-      const progress = 1 - this.trefoilStrikeTick / 54;
-      const sweepX = -60 + progress * (w + 160);
+      const sweepX = -60 + (1 - this.trefoilStrikeTick / 54) * (w + 160);
       ctx.save();
       for (let s = 0; s < 3; s++) {
         const ox = sweepX + s * 22;
         ctx.fillStyle = 'rgba(20, 100, 220, 0.55)';
         ctx.beginPath();
-        ctx.moveTo(ox, 0);
-        ctx.lineTo(ox + 12, 0);
-        ctx.lineTo(ox - 58, h);
-        ctx.lineTo(ox - 70, h);
-        ctx.closePath();
-        ctx.fill();
-
+        ctx.moveTo(ox, 0); ctx.lineTo(ox + 12, 0); ctx.lineTo(ox - 58, h); ctx.lineTo(ox - 70, h);
+        ctx.closePath(); ctx.fill();
         ctx.fillStyle = '#55dcff';
         ctx.beginPath();
-        ctx.moveTo(ox + 4, 0);
-        ctx.lineTo(ox + 8, 0);
-        ctx.lineTo(ox - 62, h);
-        ctx.lineTo(ox - 66, h);
-        ctx.closePath();
-        ctx.fill();
+        ctx.moveTo(ox + 4, 0); ctx.lineTo(ox + 8, 0); ctx.lineTo(ox - 62, h); ctx.lineTo(ox - 66, h);
+        ctx.closePath(); ctx.fill();
       }
-      ctx.restore();
-
-      const crestFrame = (this.stageTick >> 2) % 4;
-      ctx.save();
       ctx.globalAlpha = Math.min(1, this.trefoilStrikeTick / 16) * (0.78 + beat.pulse * 0.22);
-      this.drawSprite(`trefoil_crest_${crestFrame}`, w / 2, Math.round(h * 0.44), false);
+      this.drawSprite(`trefoil_crest_${(this.tickCount >> 2) % 4}`, w / 2, Math.round(h * 0.44), false);
       ctx.restore();
     }
 
-    // Expanding triple-ring Tactical Bomb
+    // Expanding triple rings
     for (const ring of this.bombRings) {
       const rad = 14 + ring.tick * 12;
-      const colors = [PAL.teal[5], PAL.teal[3], PAL.cream];
-      colors.forEach((col, k) => {
+      [PAL.teal[5], PAL.teal[3], PAL.cream].forEach((col, k) => {
         ctx.strokeStyle = col;
         ctx.lineWidth = k === 2 ? 2 : 1;
         ctx.beginPath();
@@ -1377,75 +1583,67 @@ export class ArcadeGame {
       });
     }
 
-    // Floating score / powerup text
+    // Floating texts
     for (const ft of this.texts) {
       drawType5(ctx, ft.x, Math.max(26, ft.y - ft.tick * 0.5 - 4), ft.text, ft.color, { anchor: 'c' });
     }
 
-    // Screen flash
     if (this.screenFlash > 0) {
       ctx.fillStyle = `rgba(255, 253, 215, ${this.screenFlash / 8})`;
       ctx.fillRect(0, 0, w, h);
     }
 
-    // Stage Intro Banner
-    if (this.stageTick < 150) {
-      drawType5(ctx, w / 2, Math.round(h * 0.36), stage.title, PAL.goldTitle, { anchor: 'c', bold: 1 });
-      drawType5(ctx, w / 2, Math.round(h * 0.43), stage.subtitle, PAL.cream, { anchor: 'c' });
+    if (this.waveTick < 110) {
+      drawType5(ctx, w / 2, Math.round(h * 0.34), this.wave.title, PAL.goldTitle, { anchor: 'c', bold: 1 });
+      drawType5(ctx, w / 2, Math.round(h * 0.41), this.wave.subtitle, PAL.cream, { anchor: 'c' });
     }
 
-    // Boss Warning
     if (this.bossWarningTick > 0 && Math.floor(this.bossWarningTick / 8) % 2 === 0) {
       drawType5(ctx, w / 2, Math.round(h * 0.42), '>  INCOMING  <', PAL.ochre[5], { anchor: 'c', bold: 1 });
     }
 
-    // Boss HP Bar
     if (this.activeBoss) {
       const barW = Math.min(180, w - 60);
       const bx = Math.round((w - barW) / 2);
-      const by = 34;
       ctx.fillStyle = PAL.ink;
-      ctx.fillRect(bx - 1, by - 1, barW + 2, 5);
+      ctx.fillRect(bx - 1, 35, barW + 2, 5);
       const fillW = Math.max(0, Math.round((this.activeBoss.hp / this.activeBoss.maxHp) * barW));
       ctx.fillStyle = PAL.red[3];
-      ctx.fillRect(bx, by, fillW, 3);
+      ctx.fillRect(bx, 36, fillW, 3);
       ctx.fillStyle = PAL.ochre[5];
-      ctx.fillRect(bx, by, fillW, 1);
+      ctx.fillRect(bx, 36, fillW, 1);
     }
 
-    this.renderHud();
+    this.renderHud(beat);
   }
 
-  private renderHud(): void {
+  private renderHud(beat: BeatInfo): void {
     const ctx = this.bufCtx;
     const w = this.logicalW;
     const h = this.logicalH;
-    const leftX = Math.round(w * 0.14);
-    const rightX = Math.round(w * 0.86);
+    const leftX = Math.round(w * 0.16);
+    const rightX = Math.round(w * 0.84);
 
-    const cols: Array<[number, string, string]> = [
-      [leftX, '1P', String(this.score).padStart(7, '0')],
-      [w / 2, 'TOP', String(this.topScore).padStart(7, '0')],
-      [rightX, '2P', '0000000'],
-    ];
+    drawType5(ctx, leftX, 6, '1P', PAL.redTitle, { anchor: 'c', spacing: 2, bold: 1 });
+    drawType5(ctx, leftX, 15, String(this.score).padStart(7, '0'), PAL.ochre[5], { anchor: 'c', spacing: 1, bold: 1 });
 
-    for (const [cx, title, val] of cols) {
-      drawType5(ctx, cx, 6, title, PAL.redTitle, { anchor: 'c', spacing: 2, bold: 1 });
-      drawType5(ctx, cx, 15, val, PAL.ochre[5], { anchor: 'c', spacing: 2, bold: 1 });
-    }
+    drawType5(ctx, w / 2, 6, 'TOP', PAL.redTitle, { anchor: 'c', spacing: 2, bold: 1 });
+    drawType5(ctx, w / 2, 15, String(this.topScore).padStart(7, '0'), PAL.ochre[5], { anchor: 'c', spacing: 1, bold: 1 });
 
-    if (this.stageTick % 72 < 46) {
-      drawType5(ctx, rightX, 26, 'JOIN IN', PAL.teal[5], { anchor: 'c' });
-    }
+    drawType5(ctx, rightX, 6, `WAVE`, PAL.teal[5], { anchor: 'c', spacing: 1, bold: 1 });
+    drawType5(ctx, rightX, 15, `${String(this.waveNum).padStart(2, '0')} L${this.wave.loop}`, PAL.cream, { anchor: 'c', bold: 1 });
 
-    // 87.5 BPM Trefoil + Three-Stripes Beat Equalizer under TOP
-    const beat = this.audio.getBeatInfo();
     this.drawSprite('trefoil_hud', w / 2 - 12, 29, false);
     this.drawThreeStripesMeter(w / 2 + 4, 34, beat);
 
-    // Life mini-jets
+    // Combo badge
+    if (this.comboCount >= 2) {
+      drawType5(ctx, leftX, 34, `X${(1 + Math.min(this.getMaxComboBonus(), this.comboCount * 0.1)).toFixed(1)}`, PAL.teal[5], { anchor: 'c' });
+    }
+
+    // Lives mini-jets
     for (let j = 0; j < Math.max(0, this.pLives - 1); j++) {
-      const lx = 18 + 10 * j;
+      const lx = 16 + 10 * j;
       ctx.fillStyle = PAL.ink;
       ctx.fillRect(lx - 4, 24, 8, 7);
       ctx.fillStyle = PAL.slate[5];
@@ -1454,7 +1652,7 @@ export class ArcadeGame {
       ctx.fillRect(lx, 24, 1, 5);
     }
 
-    // Originals Blue Three-Stripes Bomb badges at bottom-left
+    // Originals Blue Bomb badges
     const bombY = h - 20;
     const pulseOn = beat.pulse > 0.55;
     for (let j = 0; j < this.pBombs; j++) {
@@ -1472,17 +1670,17 @@ export class ArcadeGame {
       drawType5(ctx, bx + 6, bombY + 4, 'B', PAL.cream, { anchor: 'c' });
     }
 
-    drawType5(ctx, w - 14, h - 17, this.currentStage.code, PAL.cream, { anchor: 'r' });
+    drawType5(ctx, w - 12, h - 17, this.wave.sectorCode, PAL.cream, { anchor: 'r' });
 
     if (this.overdriveTick > 0) {
       const barW = 72;
       const bx = Math.round((w - barW) / 2);
       const by = h - 17;
-      drawType5(ctx, w / 2, by - 9, '3-STRIPES OVERDRIVE', PAL.teal[5], { anchor: 'c' });
+      drawType5(ctx, w / 2, by - 9, 'OVERDRIVE', PAL.teal[5], { anchor: 'c' });
       ctx.fillStyle = PAL.ink;
       ctx.fillRect(bx - 1, by - 1, barW + 2, 5);
       ctx.fillStyle = '#55dcff';
-      ctx.fillRect(bx, by, Math.round((this.overdriveTick / 300) * barW), 3);
+      ctx.fillRect(bx, by, Math.min(barW, Math.round((this.overdriveTick / 300) * barW)), 3);
     }
   }
 
@@ -1536,104 +1734,14 @@ export class ArcadeGame {
     ctx.fillStyle = 'rgba(6, 9, 21, 0.72)';
     ctx.fillRect(0, 0, w, h);
     drawType5(ctx, w / 2, h / 2 - 36, 'PAUSED', PAL.ochre[5], { anchor: 'c', scale: 2 });
-    const opts = ['RESUME', `CRT SCAN: ${this.settings.crt ? 'ON' : 'OFF'}`, 'EXIT TO TITLE'];
-    opts.forEach((o, i) => {
+    ['RESUME', `CRT SCAN: ${this.settings.crt ? 'ON' : 'OFF'}`, 'EXIT TO TITLE'].forEach((o, i) => {
       const sel = i === this.pauseMenuIdx;
-      drawType5(ctx, w / 2, h / 2 - 4 + i * 16, sel ? `> ${o} <` : o, sel ? PAL.cream : PAL.silver, {
-        anchor: 'c',
-      });
+      drawType5(ctx, w / 2, h / 2 - 4 + i * 16, sel ? `> ${o} <` : o, sel ? PAL.cream : PAL.silver, { anchor: 'c' });
     });
   }
 
-  // ==================== STAGE CLEAR (score.py style) ====================
-  private updateStageClear(inp: InputState): void {
-    this.stageClearTick += 1;
-    if (this.stageClearTick > 240 || (this.stageClearTick > 60 && (inp.confirmPressed || inp.pointerTap))) {
-      if (this.stageIdx + 1 < STAGES.length) {
-        this.startStage(this.stageIdx + 1);
-      } else {
-        this.phase = 'VICTORY';
-        this.victoryTick = 0;
-      }
-    }
-  }
-
-  private renderStageClear(): void {
-    const ctx = this.bufCtx;
-    const w = this.logicalW;
-    const h = this.logicalH;
-    ctx.fillStyle = '#060915';
-    ctx.fillRect(0, 0, w, h);
-
-    ctx.fillStyle = '#0e1229';
-    for (let y = 0; y < h; y += 12) ctx.fillRect(0, y, w, 1);
-    for (let x = 6; x < w; x += 12) ctx.fillRect(x, 0, 1, h);
-
-    drawType5(ctx, 18, 14, `${this.currentStage.code} / RESULT`, '#ffd50b');
-    drawType5(ctx, w - 18, 14, `1P  ${String(this.score).padStart(7, '0')}`, PAL.cream, { anchor: 'r' });
-    ctx.fillStyle = '#483181';
-    ctx.fillRect(16, 26, w - 32, 1);
-    ctx.fillRect(16, h - 28, w - 32, 1);
-
-    drawType5(ctx, w / 2, Math.round(h * 0.34), 'SECTOR', PAL.cream, { scale: 2, anchor: 'c', italic: true, bold: 1 });
-    drawType5(ctx, w / 2, Math.round(h * 0.43), 'CLEAR', '#ffd50b', { scale: 3, anchor: 'c', italic: true, bold: 1 });
-
-    const jetY = h - this.stageClearTick * 2.2;
-    const flame = (this.stageClearTick >> 2) % 4;
-    if (jetY > -30) {
-      this.drawSprite(`falcon_0_${flame}`, 36, jetY, false);
-      this.drawSprite(`falcon_0_${flame}`, w - 36, jetY, false);
-    }
-
-    drawType5(ctx, w / 2, Math.round(h * 0.72), 'MISSION COMPLETE', PAL.red[4], { anchor: 'c', spacing: 2 });
-    this.drawSprite('trefoil_badge', w / 2, Math.round(h * 0.82), false);
-    this.drawSprite('logo_pmi', 38, h - 42, false);
-    this.drawSprite('logo_su', w - 38, h - 42, false);
-    drawType5(ctx, w / 2, h - 18, 'RIOT IV // ARC-X01', PAL.silver, { anchor: 'c' });
-  }
-
-  // ==================== CONTINUE ====================
-  private updateContinue(inp: InputState): void {
-    this.continueTick += 1;
-    if (this.continueTick >= 60) {
-      this.continueTick = 0;
-      this.continueTimer -= 1;
-      this.audio.tick();
-      if (this.continueTimer < 0) {
-        this.phase = 'NAME_ENTRY';
-        this.initialCursor = 0;
-        return;
-      }
-    }
-    if (inp.confirmPressed || inp.coinPressed || inp.pointerTap) {
-      if (this.credits > 0) this.credits -= 1;
-      this.audio.coin();
-      this.pLives = 3;
-      this.pBombs = 3;
-      this.pInvuln = 120;
-      this.px = Math.round(this.logicalW / 2);
-      this.py = this.logicalH - 42;
-      this.phase = 'PLAYING';
-      this.updateTouchUiVisibility();
-    }
-  }
-
-  private renderContinueOverlay(): void {
-    const ctx = this.bufCtx;
-    const w = this.logicalW;
-    const h = this.logicalH;
-    ctx.fillStyle = 'rgba(6, 9, 21, 0.78)';
-    ctx.fillRect(0, 0, w, h);
-    drawType5(ctx, w / 2, h / 2 - 34, 'CONTINUE?', PAL.redTitle, { anchor: 'c', scale: 2 });
-    drawType5(ctx, w / 2, h / 2 - 6, String(Math.max(0, this.continueTimer)), PAL.ochre[5], {
-      anchor: 'c',
-      scale: 3,
-    });
-    drawType5(ctx, w / 2, h / 2 + 28, `INSERT COIN / TAP (${this.credits} CR)`, PAL.cream, { anchor: 'c' });
-  }
-
-  // ==================== NAME ENTRY ====================
-  private updateNameEntry(inp: InputState): void {
+  // ==================== RUN OVER & RECORD SAVE ====================
+  private updateRunOver(inp: InputState): void {
     if (inp.upPressed) {
       this.initials[this.initialCursor] = (this.initials[this.initialCursor] + 1) % LETTERS.length;
       this.audio.tick();
@@ -1651,78 +1759,56 @@ export class ArcadeGame {
       this.audio.tick();
     }
     if (inp.confirmPressed || inp.pointerTap) {
-      if (this.initialCursor < 2 && !inp.pointerTap) {
-        this.initialCursor += 1;
-        this.audio.tick();
-      } else {
-        const name = this.initials.map((idx) => LETTERS[idx]).join('');
-        const stLabel = this.phase === 'NAME_ENTRY' ? `ST${this.stageIdx + 1}` : 'ALL';
-        this.highScores = saveHighScore({ name, score: this.score, stage: stLabel });
+      if (!this.runSaved) {
+        const name = this.initials.map((i) => LETTERS[i]).join('');
+        const res = recordRunStats({
+          name,
+          score: this.score,
+          wave: this.waveNum,
+          sector: this.wave.sector,
+          kills: this.runKills,
+          maxCombo: this.maxCombo,
+          difficulty: this.settings.difficulty,
+          perks: getTotalPerkCount(this.perks),
+        });
+        this.highScores = res.highScores;
+        this.career = res.career;
         this.topScore = this.highScores[0]?.score ?? this.topScore;
-        this.phase = 'HI_SCORES';
-        this.audio.powerup();
+        this.runSaved = true;
       }
+      this.phase = 'HI_SCORES';
+      this.audio.powerup();
     }
   }
 
-  private renderNameEntry(): void {
+  private renderRunOver(): void {
     const ctx = this.bufCtx;
     const w = this.logicalW;
     const h = this.logicalH;
     ctx.fillStyle = '#060915';
     ctx.fillRect(0, 0, w, h);
 
-    drawType5(ctx, w / 2, 34, 'GAME OVER', PAL.redTitle, { anchor: 'c', scale: 2 });
-    drawType5(ctx, w / 2, 62, `FINAL SCORE ${String(this.score).padStart(7, '0')}`, PAL.ochre[5], { anchor: 'c' });
-    drawType5(ctx, w / 2, 92, 'ENTER YOUR INITIALS', PAL.cream, { anchor: 'c' });
+    drawType5(ctx, w / 2, 18, 'RUN OVER', PAL.redTitle, { anchor: 'c', scale: 2 });
+    if (this.isNewScoreRecord || this.isNewWaveRecord) {
+      drawType5(ctx, w / 2, 38, 'NEW RECORD!', PAL.ochre[5], { anchor: 'c', bold: 1 });
+    }
+    drawType5(ctx, w / 2, 54, `SCORE  ${String(this.score).padStart(7, '0')}`, PAL.ochre[5], { anchor: 'c' });
+    drawType5(ctx, w / 2, 68, `WAVE ${this.waveNum}  S${this.wave.sector}  L${this.wave.loop}`, PAL.teal[5], { anchor: 'c' });
+    drawType5(ctx, w / 2, 82, `KILLS ${this.runKills}  COMBO ${this.maxCombo}  GRZ ${this.runGraze}`, PAL.cream, { anchor: 'c' });
+    drawType5(ctx, w / 2, 102, 'CALLSIGN', PAL.silver, { anchor: 'c' });
 
     for (let i = 0; i < 3; i++) {
       const lx = w / 2 + (i - 1) * 24;
       const sel = i === this.initialCursor;
-      drawType5(ctx, lx, 118, LETTERS[this.initials[i]], sel ? PAL.ochre[5] : PAL.silver, {
-        anchor: 'c',
-        scale: 2,
-      });
+      drawType5(ctx, lx, 116, LETTERS[this.initials[i]], sel ? PAL.ochre[5] : PAL.silver, { anchor: 'c', scale: 2 });
       if (sel) {
         ctx.fillStyle = PAL.teal[5];
-        ctx.fillRect(lx - 6, 136, 12, 2);
+        ctx.fillRect(lx - 6, 134, 12, 2);
       }
     }
 
-    drawType5(ctx, w / 2, h - 30, 'UP/DOWN:CHAR  FIRE/TAP:SAVE', PAL.gray, { anchor: 'c' });
-  }
-
-  // ==================== VICTORY ====================
-  private updateVictory(inp: InputState): void {
-    this.victoryTick += 1;
-    if (this.victoryTick > 90 && (inp.confirmPressed || inp.pointerTap)) {
-      this.highScores = saveHighScore({
-        name: 'PAB',
-        score: this.score,
-        stage: 'ALL',
-      });
-      this.topScore = this.highScores[0]?.score ?? this.topScore;
-      this.phase = 'NAME_ENTRY';
-      this.initialCursor = 0;
-    }
-  }
-
-  private renderVictory(): void {
-    const ctx = this.bufCtx;
-    const w = this.logicalW;
-    const h = this.logicalH;
-    ctx.fillStyle = '#060915';
-    ctx.fillRect(0, 0, w, h);
-    drawType5(ctx, w / 2, 36, 'ALL SECTORS CLEAR', PAL.goldTitle, { anchor: 'c', scale: 2 });
-    drawType5(ctx, w / 2, 68, 'AEGIS FORTRESS DESTROYED', PAL.teal[5], { anchor: 'c' });
-    drawType5(ctx, w / 2, 98, `SCORE ${String(this.score).padStart(7, '0')}`, PAL.ochre[5], {
-      anchor: 'c',
-      scale: 2,
-    });
-    const flame = (this.victoryTick >> 2) % 4;
-    this.drawSprite(`falcon_0_${flame}`, w / 2, Math.round(h * 0.62), false);
-    this.drawSprite('logo_pmi', 38, h - 46, false);
-    this.drawSprite('logo_su', w - 38, h - 46, false);
-    drawType5(ctx, w / 2, h - 28, 'PRESS FIRE OR TAP TO CONTINUE', PAL.cream, { anchor: 'c' });
+    this.drawSprite('logo_pmi', 38, h - 42, false);
+    this.drawSprite('logo_su', w - 38, h - 42, false);
+    drawType5(ctx, w / 2, h - 20, 'FIRE / TAP TO SAVE RECORD', PAL.cream, { anchor: 'c' });
   }
 }

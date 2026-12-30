@@ -34,6 +34,9 @@ export class ArcadeAudio {
   private lastLaserTime = 0;
   private lastDropState = false;
   private activeVoices = 0;
+  private useSynthBgm = false;
+  private synthTimer: number | null = null;
+  private synthStep = 0;
 
   constructor(muted: boolean) {
     this.muted = muted;
@@ -76,9 +79,9 @@ export class ArcadeAudio {
     if (this.ctx && this.ctx.state === 'suspended') {
       void this.ctx.resume();
     }
-    if (!this.bgmEl) {
+    if (!this.bgmEl && !this.useSynthBgm) {
       const emb = window.__EMBEDDED_ASSETS__;
-      const src = emb?.bgmMp3 ? dataUriToBlobUrl(emb.bgmMp3) : './assets/bgm.mp3?v=1.5';
+      const src = emb?.bgmMp3 ? dataUriToBlobUrl(emb.bgmMp3) : './assets/bgm.mp3?v=2.0';
       const audio = new Audio(src);
       audio.loop = true;
       audio.preload = 'auto';
@@ -89,10 +92,50 @@ export class ArcadeAudio {
           void audio.play().catch(() => {});
         }
       });
+      audio.addEventListener('error', () => {
+        this.enableSynthBgm();
+      });
       this.bgmEl = audio;
     }
-    if (!this.muted && this.bgmEl.paused) {
+    if (this.useSynthBgm) {
+      this.startSynthLoop();
+    } else if (!this.muted && this.bgmEl && this.bgmEl.paused) {
       void this.bgmEl.play().catch(() => {});
+    }
+  }
+
+  private enableSynthBgm(): void {
+    this.useSynthBgm = true;
+    this.bgmEl = null;
+    if (!this.muted) this.startSynthLoop();
+  }
+
+  private startSynthLoop(): void {
+    if (this.synthTimer !== null || this.muted) return;
+    // 87.5 BPM eighth-note retro arcade groove fallback (for mp3-free sandboxes)
+    const eighthMs = Math.round((60 / 87.5 / 2) * 1000);
+    const bassNotes = [55, 55, 65.41, 55, 73.42, 73.42, 65.41, 49];
+    this.synthTimer = window.setInterval(() => {
+      if (this.muted || !this.ctx || this.ctx.state !== 'running') return;
+      const step = this.synthStep % 8;
+      this.synthStep += 1;
+      if (step === 0 || step === 4 || step === 6) {
+        this.playTone(135, 38, 0.14, 'triangle', 0.14);
+      }
+      if (step === 2 || step === 6) {
+        this.playNoise(0.08, 2800, 900, 0.06);
+      }
+      this.playTone(bassNotes[step], bassNotes[step] * 0.98, 0.16, 'sawtooth', 0.045);
+      if (step % 2 === 1) {
+        this.playNoise(0.03, 7200, 4800, 0.025);
+      }
+    }, eighthMs);
+  }
+
+  private stopSynthLoop(): void {
+    if (this.synthTimer !== null) {
+      window.clearInterval(this.synthTimer);
+      this.synthTimer = null;
     }
   }
 
@@ -105,6 +148,10 @@ export class ArcadeAudio {
       } else {
         void this.bgmEl.play().catch(() => {});
       }
+    }
+    if (this.useSynthBgm) {
+      if (muted) this.stopSynthLoop();
+      else this.startSynthLoop();
     }
   }
 
